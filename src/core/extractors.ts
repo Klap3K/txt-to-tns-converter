@@ -111,10 +111,32 @@ function ommlNodeToLatex(node: XmlNode): string {
         .join(", ");
       return `${begChr}${inner}${endChr}`;
     }
+    case "nary": {
+      const naryPr = childElements(node).find((c) => c.localName === "naryPr");
+      const chr = naryPr
+        ? childElements(naryPr).find((c) => c.localName === "chr")?.attrs["val"] ?? "∫"
+        : "∫";
+      const subNode = childElements(node).find((c) => c.localName === "sub");
+      const supNode = childElements(node).find((c) => c.localName === "sup");
+      const eNode = childElements(node).find((c) => c.localName === "e");
+      const sub = subNode ? ommlNodeToLatex(subNode).trim() : "";
+      const sup = supNode ? ommlNodeToLatex(supNode).trim() : "";
+      const body = eNode ? ommlNodeToLatex(eNode).trim() : "";
+      const bounds = sub || sup ? `(${sub}${sup ? `→${sup}` : ""}) ` : "";
+      return `${chr} ${bounds}${body}`;
+    }
+    case "limLow": {
+      const eNode = childElements(node).find((c) => c.localName === "e");
+      const limNode = childElements(node).find((c) => c.localName === "lim");
+      const e = eNode ? ommlNodeToLatex(eNode).trim() : "";
+      const lim = limNode ? ommlNodeToLatex(limNode).trim() : "";
+      return lim ? `${e}(${lim})` : e;
+    }
     case "rPr":
     case "fPr":
     case "radPr":
     case "dPr":
+    case "naryPr":
     case "ctrlPr":
       return "";
     default:
@@ -124,6 +146,7 @@ function ommlNodeToLatex(node: XmlNode): string {
 
 function extractDocxParagraphText(pNode: XmlNode): string {
   let headingLevel = 0;
+  let isListItem = false;
   const pPr = childElements(pNode).find((c) => c.localName === "pPr");
   if (pPr) {
     const pStyle = childElements(pPr).find((c) => c.localName === "pStyle");
@@ -131,6 +154,9 @@ function extractDocxParagraphText(pNode: XmlNode): string {
     const m = /(?:Heading|Naglowek|Nagłówek|Title|Tytuł)(\d)?/i.exec(styleVal);
     if (m) {
       headingLevel = m[1] ? Math.min(4, Number.parseInt(m[1], 10)) : 1;
+    }
+    if (childElements(pPr).some((c) => c.localName === "numPr")) {
+      isListItem = true;
     }
   }
 
@@ -166,6 +192,9 @@ function extractDocxParagraphText(pNode: XmlNode): string {
   if (!trimmed) return "";
   if (headingLevel > 0 && !trimmed.startsWith("#")) {
     return `${"#".repeat(headingLevel)} ${trimmed}`;
+  }
+  if (isListItem && !/^[•\-*]/.test(trimmed)) {
+    return `• ${trimmed}`;
   }
   return out;
 }
@@ -336,6 +365,19 @@ async function extractXlsx(bytes: Uint8Array): Promise<ExtractedDocument> {
     for (const row of findDescendants(tree, "row")) {
       const cells: string[] = [];
       for (const c of childElements(row).filter((n) => n.localName === "c")) {
+        const refMatch = /^([A-Z]+)\d+$/i.exec(c.attrs["r"] || "");
+        let targetColIdx = cells.length;
+        if (refMatch) {
+          let col = 0;
+          for (const ch of refMatch[1].toUpperCase()) {
+            col = col * 26 + (ch.charCodeAt(0) - 64);
+          }
+          targetColIdx = Math.max(0, col - 1);
+        }
+        while (cells.length < targetColIdx) {
+          cells.push("");
+        }
+
         const type = c.attrs["t"] || "";
         const vNode = childElements(c).find((n) => n.localName === "v");
         const isNode = childElements(c).find((n) => n.localName === "is");
@@ -350,7 +392,7 @@ async function extractXlsx(bytes: Uint8Array): Promise<ExtractedDocument> {
         } else if (vNode) {
           val = collectText(vNode);
         }
-        cells.push(val.trim());
+        cells[targetColIdx] = val.trim();
       }
       if (cells.some(Boolean)) {
         lines.push(cells.join(" | "));
@@ -419,7 +461,16 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
     verbosity: 0,
   });
 
-  const pdf = await loadingTask.promise;
+  let pdf;
+  try {
+    pdf = await loadingTask.promise;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/password/i.test(msg)) {
+      throw new Error("Plik PDF jest zaszyfrowany hasłem — usuń hasło przed konwersją.");
+    }
+    throw new Error(`Nie udało się odczytać pliku PDF: ${msg}`);
+  }
   const pages: string[] = [];
 
   try {
@@ -431,6 +482,7 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
         str: string;
         x: number;
         y: number;
+        height: number;
         width: number;
         hasEOL: boolean;
       }
@@ -441,21 +493,24 @@ async function extractPdf(bytes: Uint8Array): Promise<ExtractedDocument> {
           const transform = item.transform as number[] | undefined;
           const x = transform?.[4] ?? 0;
           const y = transform?.[5] ?? 0;
+          const fontH = Math.abs(transform?.[3] ?? 11) || 11;
           items.push({
             str: item.str,
             x,
             y,
+            height: fontH,
             width: typeof item.width === "number" ? item.width : 0,
             hasEOL: Boolean(item.hasEOL),
           });
         }
       }
 
-      // Group items into visual lines sorted top-to-bottom (higher Y first), left-to-right
+      // Group items into visual lines (tolerate small vertical shifts from sub/superscripts)
       const rows: PlacedItem[][] = [];
       for (const item of items) {
         if (!item.str && !item.hasEOL) continue;
-        let targetRow = rows.find((row) => Math.abs(row[0].y - item.y) <= 3.5);
+        const tol = Math.max(4.5, Math.min(8, item.height * 0.45));
+        let targetRow = rows.find((row) => Math.abs(row[0].y - item.y) <= tol);
         if (!targetRow) {
           targetRow = [];
           rows.push(targetRow);
@@ -634,6 +689,10 @@ export function extractRtfText(bytes: Uint8Array): string {
 
         if (skipDestinations.has(word)) {
           top.ignorable = true;
+          continue;
+        }
+        if (word === "bin" && param !== undefined && param > 0) {
+          i += param;
           continue;
         }
         if (word === "uc" && param !== undefined) {

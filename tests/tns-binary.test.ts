@@ -39,9 +39,9 @@ describe("TNS Binary Crypto & TIXC", () => {
     );
   });
 
-  it("roundtrips TIXC encoding with Polish diacritics, math symbols, and >256 elements", () => {
+  it("roundtrips TIXC encoding with Polish diacritics, non-BMP math symbols, and >256 elements", () => {
     const { xml } = buildProblemXml(
-      "Zażółć gęślą jaźń\nZAŻÓŁĆ GĘŚLĄ JAŹŃ\nSymbole: π Δ Φ μ ≤ ≥ · — & < > \" '\nWzór: L = \\frac{\\mu_0 \\cdot N^2}{l}",
+      "Zażółć gęślą jaźń\nZAŻÓŁĆ GĘŚLĄ JAŹŃ\nSymbole: π Δ Φ μ ≤ ≥ · — & < > \" ' 𝑓\nWzór: L = \\frac{\\mu_0 \\cdot N^2}{l}",
       "polski_test",
       { mathMode: "smart" }
     );
@@ -50,6 +50,9 @@ describe("TNS Binary Crypto & TIXC", () => {
 
     const decoded = new TextDecoder().decode(decodeTixc(encoded));
     expect(decoded).toBe(xml);
+    expect(decoded).not.toContain("\\mu");
+    expect(decoded).toContain("μ");
+    expect(decoded).toContain("𝑓");
   });
 
   it("roundtrips full *TIMLP0500 .tns archive with method-13 encryption and CRC32 check", () => {

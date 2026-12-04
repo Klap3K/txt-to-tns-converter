@@ -122,11 +122,11 @@ describe("Document Format Extractors", () => {
     xlsxZip.file("xl/workbook.xml", '<workbook><sheets><sheet name="Fizyka"/></sheets></workbook>');
     xlsxZip.file(
       "xl/worksheets/sheet1.xml",
-      '<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row><row><c t="inlineStr"><is><t>F=ma</t></is></c><c><v>2</v></c></row></sheetData></worksheet>'
+      '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row><c r="A2" t="inlineStr"><is><t>F=ma</t></is></c><c r="B2"><v>2</v></c></row></sheetData></worksheet>'
     );
     const xlsxRes = await extractDocumentText("dane.xlsx", await xlsxZip.generateAsync({ type: "uint8array" }));
     expect(xlsxRes.text).toContain("=== Fizyka ===");
-    expect(xlsxRes.text).toContain("Wzór | Opis");
+    expect(xlsxRes.text).toContain("Wzór |  | Opis");
     expect(xlsxRes.text).toContain("F=ma | 2");
   });
 

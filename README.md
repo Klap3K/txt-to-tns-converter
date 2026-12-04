@@ -40,7 +40,8 @@ Gotowe paczki instalacyjne publikowane są w zakładce **[Releases](../../releas
 
 - **Podgląd ekranu TI-Nspire CX przed zapisem** — dokładnie pokazuje podział na karty (`1.1`, `2.1`, …) i zawijanie tekstu na wyświetlaczu kalkulatora.
 - **Automatyczny podział dużych plików** — kalkulatory TI-Nspire nie otwierają pojedynczych stron powyżej ~12 KB; aplikacja dzieli długie dokumenty na bezpieczne karty (`Problem1.xml`, `Problem2.xml`, …) bez rozrywania akapitów.
-- **Tryb wzorów 2D (Math Box)** — automatycznie zamienia równania z ułamkami (`\frac{a}{b}`, proste `a/b`), potęgami (`^2`), indeksami dolnymi (`_0`, `₀`) i pierwiastkami (także z równań Word `.docx`) na natywne ramki matematyczne TI-Nspire, albo pozwala wymusić czysty tekst.
+- **Tryb wzorów 2D (Math Box) i indeksy TI-Nspire** — automatycznie zamienia równania z ułamkami (`\frac{a}{b}`, proste `a/b`), wartościami bezwzględnymi (`|...|`), potęgami (`^2`, `e^{x+1}`), indeksami dolnymi (`_0`, `_{max}`, `₀`, `ₘ`) i pierwiastkami (w tym `∛`/`∜` → `0nroot` oraz równania Word OMML) na natywne ramki matematyczne i natywne atrybuty `fesub`/`fesup` kalkulatora TI-Nspire, albo pozwala wymusić czysty tekst.
+- **Panel symboli, indeksów i działań TI-Nspire** — kategorie (*Greckie*, *Indeksy i potęgi*, *Pierwiastki i działania*, *Fizyka i elektronika*), wyszukiwarka po nazwach polskich/angielskich i aliasach (np. `mikro`, `ohm`, `eps`, `pierwiastek`), sekcja *Ostatnio używane* zapisywana lokalnie, wstawianie dokładnie w miejscu kursora oraz obejmowanie zaznaczonego tekstu.
 - **Konwersja wielu plików naraz (Batch)** oraz możliwość edycji wyodrębnionego tekstu przed wyeksportowaniem `.tns`.
 - **Wklejanie tekstu bezpośrednio** w aplikacji na telefonie lub PC.
 
@@ -61,7 +62,8 @@ Gotowe paczki instalacyjne publikowane są w zakładce **[Releases](../../releas
   - `tixc.ts` — kompresja/dekompresja strumienia tokenów `TIXC0100` z kodowaniem UTF-8 dla TI-Nspire
   - `zip-tns.ts` — budowanie i czytanie kontenerów `*TIMLP0500` / `TIPD`
   - `extractors.ts` — lokalne ekstraktory PDF, DOCX, ODT, XLSX, ODS, RTF, CSV, HTML, TDP, TXT, TNS
-  - `notepad-xml.ts` — generator `TI.Notepad` (`1word`, `1keyword` i natywne 2D math boxy)
+  - `notepad-xml.ts` — generator `TI.Notepad` (`1word` z natywnymi `fesub`/`fesup`, `1keyword` i natywne 2D math boxy)
+  - `symbols.ts` — katalog symboli matematyczno-fizycznych z kanonicznym kodowaniem TI-Nspire i wyszukiwarką aliasów
   - `chunker.ts`, `encoding.ts`, `converter.ts`
 - `src/ui/` & `src/platform/` — wspólny responsywny interfejs oraz warstwa zapisu/udostępniania (Electron IPC / Capacitor Android)
 - `desktop/` — aplikacja PC (Electron + electron-builder)

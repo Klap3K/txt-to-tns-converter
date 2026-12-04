@@ -39,6 +39,25 @@ const POLISH_CHARS = new Set([
   "Ą", "Ć", "Ę", "Ł", "Ń", "Ó", "Ś", "Ź", "Ż",
 ]);
 
+/**
+ * Maps duplicate or compatibility Unicode symbols from external documents (PDF/DOCX)
+ * onto the canonical code points verified in TI-Nspire OS system fonts.
+ */
+const TI_CANONICAL_CHAR_MAP: Record<string, string> = {
+  "\u00b5": "\u03bc", // MICRO SIGN µ -> GREEK SMALL LETTER MU μ (U+03BC)
+  "\u2126": "\u03a9", // OHM SIGN Ω -> GREEK CAPITAL LETTER OMEGA Ω (U+03A9)
+  "\u2206": "\u0394", // INCREMENT ∆ -> GREEK CAPITAL LETTER DELTA Δ (U+0394)
+  "\u03f5": "\u03b5", // LUNATE EPSILON ϵ -> GREEK SMALL LETTER EPSILON ε (U+03B5)
+  "\u03d5": "\u03c6", // PHI SYMBOL ϕ -> GREEK SMALL LETTER PHI φ (U+03C6)
+  "\u03d1": "\u03b8", // THETA SYMBOL ϑ -> GREEK SMALL LETTER THETA θ (U+03B8)
+  "\u03f1": "\u03c1", // RHO SYMBOL ϱ -> GREEK SMALL LETTER RHO ρ (U+03C1)
+  "\u03d6": "\u03c0", // PI SYMBOL ϖ -> GREEK SMALL LETTER PI π (U+03C0)
+  "\u212b": "\u00c5", // ANGSTROM SIGN Å -> LATIN CAPITAL LETTER A WITH RING ABOVE Å (U+00C5)
+  "\u2219": "\u00b7", // BULLET OPERATOR ∙ -> MIDDLE DOT · (U+00B7)
+  "\u22c5": "\u00b7", // DOT OPERATOR ⋅ -> MIDDLE DOT · (U+00B7)
+  "\u2225": "\u2afd", // PARALLEL TO ∥ -> DOUBLE SOLIDUS OPERATOR ⫽ (TI parallel glyph) or safe fallback
+};
+
 export function decodeCp1250(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i++) {
@@ -52,9 +71,7 @@ export function decodeIso88592(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i];
-    if (b < 0x80) {
-      out += String.fromCharCode(b);
-    } else if (b < 0xa0) {
+    if (b < 0xa0) {
       out += String.fromCharCode(b);
     } else {
       out += String.fromCharCode(ISO8859_2_HIGH[b - 0xa0]);
@@ -110,7 +127,6 @@ export function decodeTextSmart(bytes: Uint8Array): DecodedTextResult {
     const strictUtf8 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     return { text: strictUtf8, encoding: "utf-8" };
   } catch {
-    // Not valid UTF-8: score CP1250 vs ISO-8859-2 (prefer CP1250 on tie, as it's Windows standard)
     const cp1250 = decodeCp1250(bytes);
     const iso2 = decodeIso88592(bytes);
     if (scorePolishText(iso2) > scorePolishText(cp1250)) {
@@ -118,6 +134,33 @@ export function decodeTextSmart(bytes: Uint8Array): DecodedTextResult {
     }
     return { text: cp1250, encoding: "windows-1250" };
   }
+}
+
+/**
+ * Normalizes duplicate/ambiguous mathematical Unicode characters to canonical TI-Nspire font code points.
+ */
+export function normalizeTiUnicode(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    out += TI_CANONICAL_CHAR_MAP[ch] ?? ch;
+  }
+  return out;
+}
+
+/**
+ * Counts Unicode code points (required for TI.Notepad pp0 run boundaries).
+ */
+export function cpLength(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i++;
+    }
+    count++;
+  }
+  return count;
 }
 
 /**

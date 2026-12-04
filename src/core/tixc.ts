@@ -1,7 +1,7 @@
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: false });
 
-const XML_DECL_RE = /^<\?xml\s+version="([^"]+)"\s+encoding="UTF-8"\s+\?>/;
+const XML_DECL_RE = /^<\?xml\s+version=["']([^"']+)["']\s+encoding=["']UTF-8["']\s*\?>/;
 const TAG_NAME_TERMINATORS = new Set([0x0e, 0x0f, 0x20, 0x2f, 0x3e]);
 const ETA_TABLE = " etaionsrhAlcduFmfpgybwvkxqjz,.'";
 const DIGIT_TABLE = "0123456789AN,.EFx; (){}[]^+-/*PB";
@@ -184,10 +184,11 @@ export function encodeTixc(xml: Uint8Array | string): Uint8Array {
       }
       scanPos++;
       while (scanPos < body.length && isSpace(body[scanPos])) scanPos++;
-      if (body[scanPos] !== 0x22) {
-        throw new Error(`Expected '"' for attribute value in <${name}>`);
+      if (body[scanPos] !== 0x22 && body[scanPos] !== 0x27) {
+        throw new Error(`Expected quote for attribute value in <${name}>`);
       }
-      const valEnd = findByte(body, 0x22, scanPos + 1);
+      const quoteByte = body[scanPos];
+      const valEnd = findByte(body, quoteByte, scanPos + 1);
       if (valEnd < 0) {
         throw new Error(`Unterminated attribute value in <${name}>`);
       }
@@ -249,8 +250,9 @@ export function encodeTixc(xml: Uint8Array | string): Uint8Array {
       while (pos < body.length && isSpace(body[pos])) pos++;
       pos++; // '='
       while (pos < body.length && isSpace(body[pos])) pos++;
-      const valStart = pos + 1; // '"'
-      const valEnd = findByte(body, 0x22, valStart);
+      const attrQuote = body[pos];
+      const valStart = pos + 1;
+      const valEnd = findByte(body, attrQuote, valStart);
       const valBytes = body.subarray(valStart, valEnd);
 
       chunks.push(

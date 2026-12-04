@@ -213,85 +213,50 @@ function findLastSig(data: Uint8Array, sig: Uint8Array): number {
   return -1;
 }
 
-/**
- * Parses and decrypts entries from an existing .tns file (supports method 0, 8, and 13).
- */
-export function parseTnsArchive(data: Uint8Array): ParsedTnsEntry[] {
-  const eocdTipd = findLastSig(data, TIPD_SIG);
-  const eocdPk = findLastSig(data, EOCD_SIG);
-  const eocdOff = Math.max(eocdTipd, eocdPk);
-  if (eocdOff < 0) {
-    throw new Error("Brak nagłówka końcowego TIPD/ZIP w pliku .tns");
+function decodePayload(data: Uint8Array, name: string, method: number, dataOff: number, compSize: number) {
+  const rawPayload = data.subarray(dataOff, dataOff + compSize);
+  let decoded: Uint8Array;
+  if (method === 0) {
+    decoded = rawPayload;
+  } else if (method === 8) {
+    decoded = inflateSync(rawPayload);
+  } else if (method === 13) {
+    const tixc = decryptMethod13ToTixc(rawPayload);
+    const head = textDecoder.decode(tixc.subarray(0, 4));
+    decoded = head === "TIXC" ? decodeTixc(tixc) : tixc;
+  } else {
+    throw new Error(`Nieobsługiwana metoda kompresji TNS: ${method}`);
   }
+  const xmlText = name.toLowerCase().endsWith(".xml")
+    ? textDecoder.decode(decoded)
+    : undefined;
+  return { decoded, xmlText };
+}
 
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const totalEntries = view.getUint16(eocdOff + 10, true);
-  const cdOffRaw = view.getUint32(eocdOff + 16, true);
-  const cdCandidates = [cdOffRaw, cdOffRaw - 6, cdOffRaw + 6];
-  const cdStart = cdCandidates.find((off) => matchSig(data, off, CD_SIG));
-  if (cdStart === undefined) {
-    throw new Error("Nie znaleziono katalogu centralnego ZIP/TNS");
+function scanLocalEntries(data: Uint8Array, view: DataView): ParsedTnsEntry[] {
+  const offsets: number[] = [];
+  if (data.length >= 10 && textDecoder.decode(data.subarray(0, 6)) === "*TIMLP") {
+    offsets.push(0);
+  }
+  for (let i = 0; i <= data.length - 30; i++) {
+    if (matchSig(data, i, LOCAL_SIG)) offsets.push(i);
   }
 
   const entries: ParsedTnsEntry[] = [];
-  let off = cdStart;
-
-  for (let i = 0; i < totalEntries; i++) {
-    if (!matchSig(data, off, CD_SIG)) break;
-    const method = view.getUint16(off + 10, true);
-    const entryCrc = view.getUint32(off + 16, true);
-    const compSize = view.getUint32(off + 20, true);
-    const uncompSize = view.getUint32(off + 24, true);
-    const nlen = view.getUint16(off + 28, true);
-    const xlen = view.getUint16(off + 30, true);
-    const clen = view.getUint16(off + 32, true);
-    const localOffRaw = view.getUint32(off + 42, true);
-    const name = textDecoder.decode(data.subarray(off + 46, off + 46 + nlen));
-
-    let localOff = localOffRaw;
-    let dataOff = -1;
-    for (const cand of [localOffRaw, localOffRaw + 6, localOffRaw - 6]) {
-      if (cand < 0 || cand + 30 > data.length) continue;
-      if (matchSig(data, cand, LOCAL_SIG)) {
-        const lNlen = view.getUint16(cand + 26, true);
-        const lXlen = view.getUint16(cand + 28, true);
-        localOff = cand;
-        dataOff = localOff + 30 + lNlen + lXlen;
-        break;
-      }
-      if (
-        cand + 36 <= data.length &&
-        textDecoder.decode(data.subarray(cand, cand + 6)) === "*TIMLP"
-      ) {
-        const lNlen = view.getUint16(cand + 32, true);
-        const lXlen = view.getUint16(cand + 34, true);
-        localOff = cand;
-        dataOff = localOff + 36 + lNlen + lXlen;
-        break;
-      }
-    }
-    if (dataOff < 0 || dataOff + compSize > data.length) {
-      throw new Error(`Nieprawidłowy offset danych wpisu ${name}`);
-    }
-
-    const rawPayload = data.subarray(dataOff, dataOff + compSize);
-    let decoded: Uint8Array;
-    if (method === 0) {
-      decoded = rawPayload;
-    } else if (method === 8) {
-      decoded = inflateSync(rawPayload);
-    } else if (method === 13) {
-      const tixc = decryptMethod13ToTixc(rawPayload);
-      const head = textDecoder.decode(tixc.subarray(0, 4));
-      decoded = head === "TIXC" ? decodeTixc(tixc) : tixc;
-    } else {
-      throw new Error(`Nieobsługiwana metoda kompresji TNS: ${method}`);
-    }
-
-    const xmlText = name.toLowerCase().endsWith(".xml")
-      ? textDecoder.decode(decoded)
-      : undefined;
-
+  for (const off of offsets) {
+    const isTimlp = textDecoder.decode(data.subarray(off, off + 6)) === "*TIMLP";
+    const base = off + (isTimlp ? 10 : 4);
+    if (base + 26 > data.length) continue;
+    const method = view.getUint16(base + 4, true);
+    const entryCrc = view.getUint32(base + 10, true);
+    const compSize = view.getUint32(base + 14, true);
+    const uncompSize = view.getUint32(base + 18, true);
+    const nlen = view.getUint16(base + 22, true);
+    const xlen = view.getUint16(base + 24, true);
+    const dataOff = base + 26 + nlen + xlen;
+    if (nlen === 0 || dataOff + compSize > data.length) continue;
+    const name = textDecoder.decode(data.subarray(base + 26, base + 26 + nlen));
+    const { decoded, xmlText } = decodePayload(data, name, method, dataOff, compSize);
     entries.push({
       name,
       method,
@@ -301,11 +266,85 @@ export function parseTnsArchive(data: Uint8Array): ParsedTnsEntry[] {
       content: decoded,
       xmlText,
     });
+  }
+  return entries;
+}
 
-    off += 46 + nlen + xlen + clen;
+/**
+ * Parses and decrypts entries from an existing .tns file (supports method 0, 8, and 13).
+ */
+export function parseTnsArchive(data: Uint8Array): ParsedTnsEntry[] {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const eocdTipd = findLastSig(data, TIPD_SIG);
+  const eocdPk = findLastSig(data, EOCD_SIG);
+  const eocdOff = Math.max(eocdTipd, eocdPk);
+
+  if (eocdOff >= 0) {
+    const totalEntries = view.getUint16(eocdOff + 10, true);
+    const cdOffRaw = view.getUint32(eocdOff + 16, true);
+    const cdCandidates = [cdOffRaw, cdOffRaw - 6, cdOffRaw + 6];
+    const cdStart = cdCandidates.find((off) => matchSig(data, off, CD_SIG));
+
+    if (cdStart !== undefined) {
+      const entries: ParsedTnsEntry[] = [];
+      let off = cdStart;
+
+      for (let i = 0; i < totalEntries; i++) {
+        if (!matchSig(data, off, CD_SIG)) break;
+        const method = view.getUint16(off + 10, true);
+        const entryCrc = view.getUint32(off + 16, true);
+        const compSize = view.getUint32(off + 20, true);
+        const uncompSize = view.getUint32(off + 24, true);
+        const nlen = view.getUint16(off + 28, true);
+        const xlen = view.getUint16(off + 30, true);
+        const clen = view.getUint16(off + 32, true);
+        const localOffRaw = view.getUint32(off + 42, true);
+        const name = textDecoder.decode(data.subarray(off + 46, off + 46 + nlen));
+
+        let dataOff = -1;
+        for (const cand of [localOffRaw, localOffRaw + 6, localOffRaw - 6]) {
+          if (cand < 0 || cand + 30 > data.length) continue;
+          if (matchSig(data, cand, LOCAL_SIG)) {
+            const lNlen = view.getUint16(cand + 26, true);
+            const lXlen = view.getUint16(cand + 28, true);
+            dataOff = cand + 30 + lNlen + lXlen;
+            break;
+          }
+          if (
+            cand + 36 <= data.length &&
+            textDecoder.decode(data.subarray(cand, cand + 6)) === "*TIMLP"
+          ) {
+            const lNlen = view.getUint16(cand + 32, true);
+            const lXlen = view.getUint16(cand + 34, true);
+            dataOff = cand + 36 + lNlen + lXlen;
+            break;
+          }
+        }
+        if (dataOff < 0 || dataOff + compSize > data.length) {
+          throw new Error(`Nieprawidłowy offset danych wpisu ${name}`);
+        }
+
+        const { decoded, xmlText } = decodePayload(data, name, method, dataOff, compSize);
+        entries.push({
+          name,
+          method,
+          crc32: entryCrc,
+          compressedSize: compSize,
+          uncompressedSize: uncompSize,
+          content: decoded,
+          xmlText,
+        });
+
+        off += 46 + nlen + xlen + clen;
+      }
+
+      if (entries.length > 0) return entries;
+    }
   }
 
-  return entries;
+  const scanned = scanLocalEntries(data, view);
+  if (scanned.length > 0) return scanned;
+  throw new Error("Nie rozpoznano prawidłowej struktury archiwum .tns");
 }
 
 /**

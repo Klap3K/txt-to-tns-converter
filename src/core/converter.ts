@@ -3,10 +3,11 @@ import {
   DEFAULT_WRAP_WIDTH,
   splitTextIntoProblems,
 } from "./chunker";
-import { sanitizeForXml } from "./encoding";
+import { normalizeTiUnicode, sanitizeForXml } from "./encoding";
 import { extractDocumentText, type SupportedFormat } from "./extractors";
 import {
   buildProblemXml,
+  detectUnverifiedTiChars,
   type MathMode,
   type PreviewPage,
 } from "./notepad-xml";
@@ -33,12 +34,49 @@ export interface ConversionResult {
   warnings: string[];
 }
 
+const MAX_PROBLEM_XML_BYTES = 54000;
+
 export function sanitizeOutputFileName(baseName: string): string {
   const stem = baseName
     .replace(/\.[^.]+$/, "")
     .replace(/[\\/:*?"<>|]/g, "_")
     .trim();
   return `${stem || "notatki"}.tns`;
+}
+
+function splitChunkIfXmlTooLarge(
+  chunk: string,
+  titleBase: string,
+  renderOpts: {
+    fontSize: 9 | 10 | 11;
+    wrapWidth: number;
+    styleHeadings: boolean;
+    mathMode: MathMode;
+  },
+  encoder: TextEncoder
+): string[] {
+  const built = buildProblemXml(chunk, titleBase, renderOpts);
+  const byteLen = encoder.encode(built.xml).length;
+  if (byteLen <= MAX_PROBLEM_XML_BYTES || chunk.length <= 200) {
+    return [chunk];
+  }
+
+  const lines = chunk.split("\n");
+  if (lines.length <= 1) {
+    const mid = Math.floor(chunk.length / 2);
+    return [
+      ...splitChunkIfXmlTooLarge(chunk.slice(0, mid), titleBase, renderOpts, encoder),
+      ...splitChunkIfXmlTooLarge(chunk.slice(mid), titleBase, renderOpts, encoder),
+    ];
+  }
+
+  const midLine = Math.floor(lines.length / 2);
+  const left = lines.slice(0, midLine).join("\n");
+  const right = lines.slice(midLine).join("\n");
+  return [
+    ...splitChunkIfXmlTooLarge(left, titleBase, renderOpts, encoder),
+    ...splitChunkIfXmlTooLarge(right, titleBase, renderOpts, encoder),
+  ];
 }
 
 /**
@@ -57,28 +95,38 @@ export function convertTextToTns(
   const styleHeadings = options.styleHeadings ?? true;
   const mathMode = options.mathMode ?? "smart";
 
-  const cleanText = sanitizeForXml(rawText);
+  const cleanText = normalizeTiUnicode(sanitizeForXml(rawText));
   const warnings: string[] = [];
+
+  const unverified = detectUnverifiedTiChars(cleanText);
+  if (unverified.length > 0) {
+    warnings.push(
+      `Uwaga: znaki spoza zweryfikowanego zestawu czcionki TI-Nspire (${unverified.join(" ")}) mogą wymagać sprawdzenia na kalkulatorze.`
+    );
+  }
+
   const effectiveText = cleanText.trim().length > 0 ? cleanText : "(Brak tekstu do konwersji)";
   if (cleanText.trim().length === 0) {
     warnings.push("Dokument nie zawierał żadnego tekstu — utworzono stronę zastępczą.");
   }
 
-  const chunks = splitTextIntoProblems(effectiveText, maxCharsPerPage);
+  const initialChunks = splitTextIntoProblems(effectiveText, maxCharsPerPage);
+  const renderOpts = { fontSize, wrapWidth, styleHeadings, mathMode };
+  const encoder = new TextEncoder();
+
+  const chunks: string[] = [];
+  for (const c of initialChunks) {
+    chunks.push(...splitChunkIfXmlTooLarge(c, docName.slice(0, 14) || "notatki", renderOpts, encoder));
+  }
+
   const problems: TnsXmlInput[] = [];
   const pages: PreviewPage[] = [];
-  const encoder = new TextEncoder();
 
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     const problemTitle =
       chunks.length > 1 ? `${docName.slice(0, 14)}_${i + 1}` : docName.slice(0, 20) || "notatki";
-    const built = buildProblemXml(chunk, problemTitle, {
-      fontSize,
-      wrapWidth,
-      styleHeadings,
-      mathMode,
-    });
+    const built = buildProblemXml(chunk, problemTitle, renderOpts);
     const xmlByteSize = encoder.encode(built.xml).length;
     problems.push({
       name: `Problem${i + 1}.xml`,

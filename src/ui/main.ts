@@ -1,5 +1,12 @@
 import { convertFileToTns, convertTextToTns, type ConversionResult, type ConvertOptions } from "../core/converter";
 import {
+  TI_SYMBOLS,
+  applySymbolToEditorText,
+  searchTiSymbols,
+  type SymbolCategoryId,
+  type TiSymbolItem,
+} from "../core/symbols";
+import {
   detectRuntime,
   saveBatchTnsOutput,
   saveTnsOutput,
@@ -11,10 +18,23 @@ interface QueueEntry {
   sourceName: string;
   sourceBytes?: Uint8Array;
   customText?: string;
+  isManualDraft?: boolean;
+  runSeq: number;
   status: "converting" | "ready" | "error";
   error?: string;
   result?: ConversionResult;
 }
+
+const STORAGE_KEYS = {
+  theme: "txt-to-tns-theme",
+  recentSymbols: "txt-to-tns-recent-symbols",
+  draftTitle: "txt-to-tns-draft-title",
+  draftText: "txt-to-tns-draft-text",
+  settings: "txt-to-tns-settings",
+  symbolPanelOpen: "txt-to-tns-symbol-panel-open",
+} as const;
+
+const MAX_RECENT_SYMBOLS = 12;
 
 const SAMPLE_POLISH_NOTE = `# Kinematyka i Dynamika
 
@@ -22,15 +42,16 @@ const SAMPLE_POLISH_NOTE = `# Kinematyka i Dynamika
 v = \\frac{\\Delta s}{\\Delta t}
 
 2. Droga w ruchu jednostajnie przyspieszonym:
-s = v_0 \\cdot t + \\frac{a \\cdot t^2}{2}
+s = v₀ · t + \\frac{a · t²}{2}
 
-3. Druga zasada dynamiki Newtona:
+3. Przenikalność i równania:
+ε₀ = 8.854·10⁻¹² F/m, μ₀ = 4π·10⁻⁷ H/m
 a = \\frac{F}{m}
 
 # Oznaczenia
 s – droga [m]
 t – czas [s]
-v_0 – prędkość początkowa [m/s]
+v₀ – prędkość początkowa [m/s]
 a – przyspieszenie [m/s²]
 F – siła wypadkowa [N]
 m – masa ciała [kg]`;
@@ -46,8 +67,20 @@ const state = {
   activeTab: "input" as "input" | "preview",
   queue: [] as QueueEntry[],
   selectedId: null as string | null,
+  manualEntryId: null as string | null,
   currentPageIdx: 0,
   toastTimer: 0 as number | undefined,
+  livePreviewTimer: 0 as number | undefined,
+  globalSeq: 0,
+  symbolCategory: "all" as SymbolCategoryId | "all",
+  symbolQuery: "",
+  symbolPanelExpanded: true,
+  recentSymbolIds: [] as string[],
+  activeEditor: "manual" as "manual" | "editDrawer",
+  selectionCache: {
+    manual: { start: 0, end: 0 },
+    editDrawer: { start: 0, end: 0 },
+  },
 };
 
 const els = {
@@ -72,6 +105,17 @@ const els = {
   manualText: byId<HTMLTextAreaElement>("manualText"),
   insertSampleBtn: byId<HTMLButtonElement>("insertSampleBtn"),
   convertTextBtn: byId<HTMLButtonElement>("convertTextBtn"),
+  toggleSymbolPanelBtn: byId<HTMLButtonElement>("toggleSymbolPanelBtn"),
+  symbolPanel: byId<HTMLElement>("symbolPanel"),
+  collapseSymbolPanelBtn: byId<HTMLButtonElement>("collapseSymbolPanelBtn"),
+  symbolPanelBody: byId<HTMLDivElement>("symbolPanelBody"),
+  symbolSearchInput: byId<HTMLInputElement>("symbolSearchInput"),
+  clearSymbolSearchBtn: byId<HTMLButtonElement>("clearSymbolSearchBtn"),
+  recentSymbolsWrap: byId<HTMLDivElement>("recentSymbolsWrap"),
+  recentSymbolsList: byId<HTMLDivElement>("recentSymbolsList"),
+  symbolCategoryTabs: Array.from(document.querySelectorAll<HTMLButtonElement>("#symbolCategoryTabs .cat-chip")),
+  symbolGrid: byId<HTMLDivElement>("symbolGrid"),
+  symbolEmptyState: byId<HTMLParagraphElement>("symbolEmptyState"),
   optFontSize: byId<HTMLSelectElement>("optFontSize"),
   optWrapWidth: byId<HTMLSelectElement>("optWrapWidth"),
   optMathMode: byId<HTMLSelectElement>("optMathMode"),
@@ -125,6 +169,81 @@ function getOptions(): ConvertOptions {
   };
 }
 
+function saveSettingsToStorage(): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEYS.settings,
+      JSON.stringify({
+        fontSize: els.optFontSize.value,
+        wrapWidth: els.optWrapWidth.value,
+        mathMode: els.optMathMode.value,
+        maxChars: els.optMaxChars.value,
+        styleHeadings: els.optStyleHeadings.checked,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSavedState(): void {
+  try {
+    const rawSettings = localStorage.getItem(STORAGE_KEYS.settings);
+    if (rawSettings) {
+      const s = JSON.parse(rawSettings) as Record<string, unknown>;
+      if (typeof s.fontSize === "string") els.optFontSize.value = s.fontSize;
+      if (typeof s.wrapWidth === "string") els.optWrapWidth.value = s.wrapWidth;
+      if (typeof s.mathMode === "string") els.optMathMode.value = s.mathMode;
+      if (typeof s.maxChars === "string") els.optMaxChars.value = s.maxChars;
+      if (typeof s.styleHeadings === "boolean") els.optStyleHeadings.checked = s.styleHeadings;
+    }
+
+    const draftTitle = localStorage.getItem(STORAGE_KEYS.draftTitle);
+    const draftText = localStorage.getItem(STORAGE_KEYS.draftText);
+    if (draftTitle !== null) els.manualTitle.value = draftTitle;
+    if (draftText !== null) els.manualText.value = draftText;
+
+    const recentRaw = localStorage.getItem(STORAGE_KEYS.recentSymbols);
+    if (recentRaw) {
+      const parsed = JSON.parse(recentRaw);
+      if (Array.isArray(parsed)) {
+        const validIds = new Set(TI_SYMBOLS.map((sym) => sym.id));
+        state.recentSymbolIds = parsed
+          .filter((id): id is string => typeof id === "string" && validIds.has(id))
+          .slice(0, MAX_RECENT_SYMBOLS);
+      }
+    }
+
+    const panelOpenRaw = localStorage.getItem(STORAGE_KEYS.symbolPanelOpen);
+    if (panelOpenRaw === "false") {
+      state.symbolPanelExpanded = false;
+    }
+  } catch {
+    // Ignore malformed localStorage state
+  }
+}
+
+function persistDraft(): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.draftTitle, els.manualTitle.value);
+    localStorage.setItem(STORAGE_KEYS.draftText, els.manualText.value);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function setSymbolPanelExpanded(expanded: boolean): void {
+  state.symbolPanelExpanded = expanded;
+  els.symbolPanelBody.classList.toggle("hidden", !expanded);
+  els.collapseSymbolPanelBtn.textContent = expanded ? "Zwiń" : "Rozwiń";
+  els.toggleSymbolPanelBtn.setAttribute("aria-expanded", String(expanded));
+  try {
+    localStorage.setItem(STORAGE_KEYS.symbolPanelOpen, String(expanded));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function setMobileTab(tab: "input" | "preview"): void {
   state.activeTab = tab;
   els.panelInput.classList.toggle("is-visible", tab === "input");
@@ -143,10 +262,139 @@ function setMode(mode: "files" | "text"): void {
     btn.classList.toggle("is-active", active);
     btn.setAttribute("aria-selected", String(active));
   }
+  if (mode === "text" && els.editDrawer.classList.contains("hidden")) {
+    state.activeEditor = "manual";
+  }
 }
 
 function getSelectedEntry(): QueueEntry | undefined {
   return state.queue.find((q) => q.id === state.selectedId);
+}
+
+function getActiveTextarea(): { key: "manual" | "editDrawer"; el: HTMLTextAreaElement } {
+  const editVisible = !els.editDrawer.classList.contains("hidden");
+  if (state.activeEditor === "editDrawer" && editVisible) {
+    return { key: "editDrawer", el: els.editExtractedArea };
+  }
+  return { key: "manual", el: els.manualText };
+}
+
+function captureEditorSelection(key: "manual" | "editDrawer", el: HTMLTextAreaElement): void {
+  state.activeEditor = key;
+  state.selectionCache[key] = {
+    start: el.selectionStart ?? el.value.length,
+    end: el.selectionEnd ?? el.value.length,
+  };
+}
+
+function recordRecentSymbol(symbolId: string): void {
+  state.recentSymbolIds = [
+    symbolId,
+    ...state.recentSymbolIds.filter((id) => id !== symbolId),
+  ].slice(0, MAX_RECENT_SYMBOLS);
+  try {
+    localStorage.setItem(STORAGE_KEYS.recentSymbols, JSON.stringify(state.recentSymbolIds));
+  } catch {
+    // Ignore storage errors
+  }
+  renderRecentSymbols();
+}
+
+function insertSymbolIntoActiveEditor(item: TiSymbolItem): void {
+  const editVisible = !els.editDrawer.classList.contains("hidden");
+  if (!editVisible && state.mode !== "text") {
+    setMode("text");
+  }
+
+  const { key, el } = getActiveTextarea();
+  const isFocused = document.activeElement === el;
+  const cached = state.selectionCache[key];
+  const selStart = isFocused ? (el.selectionStart ?? cached.start) : cached.start;
+  const selEnd = isFocused ? (el.selectionEnd ?? cached.end) : cached.end;
+
+  const outcome = applySymbolToEditorText(el.value, selStart, selEnd, item);
+  el.value = outcome.value;
+  state.selectionCache[key] = {
+    start: outcome.selectionStart,
+    end: outcome.selectionEnd,
+  };
+
+  recordRecentSymbol(item.id);
+
+  if (key === "manual") {
+    persistDraft();
+    scheduleLiveManualPreview();
+  }
+
+  // Restore focus & caret immediately so user can continue typing seamlessly
+  el.focus();
+  el.setSelectionRange(outcome.selectionStart, outcome.selectionEnd);
+}
+
+function renderRecentSymbols(): void {
+  const items = state.recentSymbolIds
+    .map((id) => TI_SYMBOLS.find((s) => s.id === id))
+    .filter((s): s is TiSymbolItem => Boolean(s));
+
+  els.recentSymbolsWrap.classList.toggle("hidden", items.length === 0);
+  els.recentSymbolsList.innerHTML = "";
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "recent-chip";
+    btn.textContent = item.symbol;
+    btn.title = item.description;
+    btn.setAttribute("aria-label", item.description);
+    btn.onmousedown = (ev) => ev.preventDefault();
+    btn.onclick = () => insertSymbolIntoActiveEditor(item);
+    els.recentSymbolsList.append(btn);
+  }
+}
+
+function renderSymbolGrid(): void {
+  const matches = searchTiSymbols(state.symbolQuery, state.symbolCategory);
+  els.symbolGrid.innerHTML = "";
+  els.symbolEmptyState.classList.toggle("hidden", matches.length > 0);
+
+  const frag = document.createDocumentFragment();
+  for (const item of matches) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "symbol-item";
+    btn.setAttribute("role", "listitem");
+    btn.dataset.symbolId = item.id;
+    btn.title = item.compatNote ? `${item.description} (${item.compatNote})` : item.description;
+
+    const glyph = document.createElement("span");
+    glyph.className = "symbol-glyph";
+    glyph.textContent = item.symbol;
+
+    const meta = document.createElement("div");
+    meta.className = "symbol-meta";
+    const desc = document.createElement("div");
+    desc.className = "symbol-desc";
+    desc.textContent = item.description;
+    meta.append(desc);
+
+    if (item.compat === "mathbox") {
+      const badge = document.createElement("span");
+      badge.className = "symbol-compat-tag";
+      badge.textContent = "Math Box TI";
+      meta.append(badge);
+    } else if (item.compat === "ti-sub-sup") {
+      const badge = document.createElement("span");
+      badge.className = "symbol-compat-tag";
+      badge.textContent = "Indeks TI";
+      meta.append(badge);
+    }
+
+    btn.append(glyph, meta);
+    // Prevent stealing focus/selection from textarea on pointer click
+    btn.onmousedown = (ev) => ev.preventDefault();
+    btn.onclick = () => insertSymbolIntoActiveEditor(item);
+    frag.append(btn);
+  }
+  els.symbolGrid.append(frag);
 }
 
 function renderQueue(): void {
@@ -171,6 +419,7 @@ function renderQueue(): void {
       state.selectedId = item.id;
       state.currentPageIdx = 0;
       els.editDrawer.classList.add("hidden");
+      if (state.activeEditor === "editDrawer") state.activeEditor = "manual";
       renderQueue();
       renderPreview();
       if (window.innerWidth < 920 && item.status === "ready") {
@@ -218,9 +467,11 @@ function renderQueue(): void {
     delBtn.onclick = (ev) => {
       ev.stopPropagation();
       state.queue = state.queue.filter((q) => q.id !== item.id);
+      if (state.manualEntryId === item.id) state.manualEntryId = null;
       if (state.selectedId === item.id) {
         state.selectedId = state.queue[0]?.id ?? null;
         state.currentPageIdx = 0;
+        els.editDrawer.classList.add("hidden");
       }
       renderQueue();
       renderPreview();
@@ -283,11 +534,23 @@ function renderPreview(): void {
       row.innerHTML = "&nbsp;";
     } else {
       for (const run of lineRuns) {
-        const span = document.createElement("span");
-        if (run.kind === "heading") span.className = "calc-run-heading";
-        else if (run.kind === "math") span.className = "calc-run-math";
-        span.textContent = run.text;
-        row.append(span);
+        if (run.kind === "sub") {
+          const sub = document.createElement("sub");
+          sub.className = "calc-run-sub";
+          sub.textContent = run.text;
+          row.append(sub);
+        } else if (run.kind === "sup") {
+          const sup = document.createElement("sup");
+          sup.className = "calc-run-sup";
+          sup.textContent = run.text;
+          row.append(sup);
+        } else {
+          const span = document.createElement("span");
+          if (run.kind === "heading") span.className = "calc-run-heading";
+          else if (run.kind === "math") span.className = "calc-run-math";
+          span.textContent = run.text;
+          row.append(span);
+        }
       }
     }
     frag.append(row);
@@ -306,6 +569,8 @@ function renderPreview(): void {
 }
 
 async function processQueueEntry(entry: QueueEntry): Promise<void> {
+  const mySeq = ++state.globalSeq;
+  entry.runSeq = mySeq;
   entry.status = "converting";
   entry.error = undefined;
   renderQueue();
@@ -317,6 +582,7 @@ async function processQueueEntry(entry: QueueEntry): Promise<void> {
         ...options,
         documentName: entry.sourceName,
       });
+      if (entry.runSeq !== mySeq) return;
       entry.result = {
         ...textRes,
         detectedFormat: entry.result?.detectedFormat ?? "txt",
@@ -324,15 +590,57 @@ async function processQueueEntry(entry: QueueEntry): Promise<void> {
         warnings: textRes.warnings,
       };
     } else if (entry.sourceBytes) {
-      entry.result = await convertFileToTns(entry.sourceName, entry.sourceBytes, options);
+      const fileRes = await convertFileToTns(entry.sourceName, entry.sourceBytes, options);
+      if (entry.runSeq !== mySeq) return;
+      entry.result = fileRes;
     }
     entry.status = "ready";
   } catch (err) {
+    if (entry.runSeq !== mySeq) return;
     entry.status = "error";
     entry.error = err instanceof Error ? err.message : String(err);
   }
   renderQueue();
   renderPreview();
+}
+
+async function upsertManualEntry(switchToPreviewOnMobile: boolean): Promise<void> {
+  const title = els.manualTitle.value.trim() || "moje_notatki";
+  const text = els.manualText.value;
+  let entry = state.manualEntryId
+    ? state.queue.find((q) => q.id === state.manualEntryId)
+    : undefined;
+
+  if (!entry) {
+    entry = {
+      id: `${Date.now()}-manual`,
+      sourceName: title,
+      customText: text,
+      isManualDraft: true,
+      runSeq: 0,
+      status: "converting",
+    };
+    state.queue.push(entry);
+    state.manualEntryId = entry.id;
+  } else {
+    entry.sourceName = title;
+    entry.customText = text;
+  }
+
+  state.selectedId = entry.id;
+  await processQueueEntry(entry);
+
+  if (switchToPreviewOnMobile && window.innerWidth < 920) {
+    setMobileTab("preview");
+  }
+}
+
+function scheduleLiveManualPreview(): void {
+  if (state.livePreviewTimer) window.clearTimeout(state.livePreviewTimer);
+  if (!state.manualEntryId && !els.manualText.value.trim()) return;
+  state.livePreviewTimer = window.setTimeout(() => {
+    void upsertManualEntry(false);
+  }, 240);
 }
 
 async function addFilesToQueue(files: Array<{ name: string; bytes: Uint8Array }>): Promise<void> {
@@ -341,12 +649,14 @@ async function addFilesToQueue(files: Array<{ name: string; bytes: Uint8Array }>
     id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
     sourceName: f.name,
     sourceBytes: f.bytes,
+    runSeq: 0,
     status: "converting",
   }));
 
   state.queue.push(...entries);
   state.selectedId = entries[0].id;
   state.currentPageIdx = 0;
+  els.editDrawer.classList.add("hidden");
   setMode("files");
   renderQueue();
 
@@ -360,13 +670,14 @@ async function addFilesToQueue(files: Array<{ name: string; bytes: Uint8Array }>
 }
 
 async function reprocessAllWithCurrentOptions(): Promise<void> {
+  saveSettingsToStorage();
   for (const entry of state.queue) {
     await processQueueEntry(entry);
   }
 }
 
 function initTheme(): void {
-  const saved = localStorage.getItem("txt-to-tns-theme");
+  const saved = localStorage.getItem(STORAGE_KEYS.theme);
   const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
   const theme = saved || (prefersDark ? "dark" : "light");
   document.documentElement.dataset.theme = theme;
@@ -381,7 +692,7 @@ function bindEvents(): void {
   els.themeToggleBtn.onclick = () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
-    localStorage.setItem("txt-to-tns-theme", next);
+    localStorage.setItem(STORAGE_KEYS.theme, next);
     els.themeToggleBtn.textContent = next === "dark" ? "Jasny" : "Ciemny";
   };
 
@@ -451,6 +762,7 @@ function bindEvents(): void {
   els.clearQueueBtn.onclick = () => {
     state.queue = [];
     state.selectedId = null;
+    state.manualEntryId = null;
     state.currentPageIdx = 0;
     els.editDrawer.classList.add("hidden");
     renderQueue();
@@ -465,28 +777,71 @@ function bindEvents(): void {
     showToast(res.message);
   };
 
+  // Caret & selection tracking on both textareas
+  for (const [key, area] of [
+    ["manual", els.manualText],
+    ["editDrawer", els.editExtractedArea],
+  ] as const) {
+    const syncCaret = () => captureEditorSelection(key, area);
+    area.addEventListener("focus", syncCaret);
+    area.addEventListener("keyup", syncCaret);
+    area.addEventListener("mouseup", syncCaret);
+    area.addEventListener("select", syncCaret);
+    area.addEventListener("input", syncCaret);
+  }
+
+  els.manualTitle.addEventListener("input", () => {
+    persistDraft();
+    scheduleLiveManualPreview();
+  });
+  els.manualText.addEventListener("input", () => {
+    persistDraft();
+    scheduleLiveManualPreview();
+  });
+
   els.insertSampleBtn.onclick = () => {
     els.manualTitle.value = "kinematyka_wzory";
     els.manualText.value = SAMPLE_POLISH_NOTE;
+    persistDraft();
+    captureEditorSelection("manual", els.manualText);
+    void upsertManualEntry(false);
   };
 
   els.convertTextBtn.onclick = async () => {
-    const title = els.manualTitle.value.trim() || "moje_notatki";
-    const entry: QueueEntry = {
-      id: `${Date.now()}-manual`,
-      sourceName: title,
-      customText: els.manualText.value,
-      status: "converting",
-    };
-    state.queue.push(entry);
-    state.selectedId = entry.id;
     state.currentPageIdx = 0;
-    await processQueueEntry(entry);
-    if (window.innerWidth < 920) {
-      setMobileTab("preview");
-    }
+    await upsertManualEntry(true);
     showToast("Gotowe — sprawdź podgląd i zapisz plik .tns");
   };
+
+  els.toggleSymbolPanelBtn.onclick = () => {
+    setSymbolPanelExpanded(!state.symbolPanelExpanded);
+  };
+  els.collapseSymbolPanelBtn.onclick = () => {
+    setSymbolPanelExpanded(!state.symbolPanelExpanded);
+  };
+
+  els.symbolSearchInput.addEventListener("input", () => {
+    state.symbolQuery = els.symbolSearchInput.value;
+    els.clearSymbolSearchBtn.classList.toggle("hidden", state.symbolQuery.length === 0);
+    renderSymbolGrid();
+  });
+  els.clearSymbolSearchBtn.onclick = () => {
+    state.symbolQuery = "";
+    els.symbolSearchInput.value = "";
+    els.clearSymbolSearchBtn.classList.add("hidden");
+    renderSymbolGrid();
+    els.symbolSearchInput.focus();
+  };
+
+  for (const catBtn of els.symbolCategoryTabs) {
+    catBtn.onclick = () => {
+      state.symbolCategory = (catBtn.dataset.cat as SymbolCategoryId | "all") || "all";
+      for (const b of els.symbolCategoryTabs) {
+        b.classList.toggle("is-active", b === catBtn);
+      }
+      renderSymbolGrid();
+    };
+  }
 
   for (const ctrl of [
     els.optFontSize,
@@ -517,15 +872,29 @@ function bindEvents(): void {
     if (!entry?.result) return;
     els.editExtractedArea.value = entry.result.extractedText;
     els.editDrawer.classList.remove("hidden");
+    state.activeEditor = "editDrawer";
+    state.selectionCache.editDrawer = {
+      start: els.editExtractedArea.value.length,
+      end: els.editExtractedArea.value.length,
+    };
+    els.editExtractedArea.focus();
   };
 
-  els.cancelEditBtn.onclick = () => els.editDrawer.classList.add("hidden");
+  els.cancelEditBtn.onclick = () => {
+    els.editDrawer.classList.add("hidden");
+    state.activeEditor = "manual";
+  };
 
   els.applyEditBtn.onclick = async () => {
     const entry = getSelectedEntry();
     if (!entry) return;
     entry.customText = els.editExtractedArea.value;
+    if (entry.isManualDraft) {
+      els.manualText.value = entry.customText;
+      persistDraft();
+    }
     els.editDrawer.classList.add("hidden");
+    state.activeEditor = "manual";
     await processQueueEntry(entry);
     showToast("Zaktualizowano plik .tns");
   };
@@ -546,6 +915,14 @@ function bindEvents(): void {
 }
 
 initTheme();
+loadSavedState();
+setSymbolPanelExpanded(state.symbolPanelExpanded);
 bindEvents();
+renderRecentSymbols();
+renderSymbolGrid();
 renderQueue();
 renderPreview();
+
+if (els.manualText.value.trim().length > 0) {
+  void upsertManualEntry(false);
+}
