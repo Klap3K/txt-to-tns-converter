@@ -1,0 +1,34 @@
+{
+  "name": "txt-to-tns-converter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline converter for PDF, DOCX, TXT, RTF, ODT, XLSX, CSV, HTML, MD and TDP files into TI-Nspire (.tns) calculator documents for PC and Android.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "cap:sync": "npm run build && npx cap sync android",
+    "desktop:prepare": "npm run build && node scripts/prepare-desktop.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.3.8",
+    "@capacitor/core": "^8.3.8",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3",
+    "fflate": "^0.8.3",
+    "jszip": "^3.10.2",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.3.8",
+    "@types/node": "^22.15.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "tar": ">=8.1.2"
+  }
+}

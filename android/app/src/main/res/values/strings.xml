@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TXT to TNS Converter</string>
+    <string name="title_activity_main">TXT to TNS Converter</string>
+    <string name="package_name">io.github.klap3k.txttotns</string>
+    <string name="custom_url_scheme">io.github.klap3k.txttotns</string>
+</resources>

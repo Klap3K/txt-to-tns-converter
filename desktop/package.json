@@ -1,0 +1,61 @@
+{
+  "name": "txt-to-tns-converter-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop PC application for converting PDF, DOCX, TXT, TDP and other documents into TI-Nspire (.tns) files.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "tar": ">=8.1.2"
+  },
+  "build": {
+    "appId": "io.github.klap3k.txttotns",
+    "productName": "TXT to TNS Converter",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "TXT-to-TNS-Converter-${version}-Windows-Portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "TXT-to-TNS-Converter-${version}-Windows-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Utility",
+      "target": ["AppImage"],
+      "artifactName": "TXT-to-TNS-Converter-${version}-Linux-${arch}.${ext}"
+    }
+  }
+}

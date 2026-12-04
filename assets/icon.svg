@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#171C26"/>
+  <rect x="36" y="36" width="440" height="440" rx="84" fill="#1E2533" stroke="#2F3B52" stroke-width="6"/>
+  <!-- Document sheet -->
+  <rect x="84" y="102" width="156" height="214" rx="18" fill="#F4F7FA"/>
+  <path d="M196 102H240V146L196 102Z" fill="#CBD5E1"/>
+  <rect x="108" y="142" width="84" height="14" rx="7" fill="#1554D1"/>
+  <rect x="108" y="172" width="108" height="10" rx="5" fill="#64748B"/>
+  <rect x="108" y="196" width="94" height="10" rx="5" fill="#64748B"/>
+  <rect x="108" y="220" width="108" height="10" rx="5" fill="#64748B"/>
+  <rect x="108" y="244" width="76" height="10" rx="5" fill="#94A3B8"/>
+  <text x="162" y="294" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="26" fill="#171C26">TXT</text>
+  <!-- Conversion arrow -->
+  <path d="M250 228H292M292 228L276 212M292 228L276 244" stroke="#38BDF8" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Calculator chassis & screen -->
+  <rect x="294" y="114" width="144" height="286" rx="22" fill="#10141C" stroke="#475569" stroke-width="6"/>
+  <rect x="312" y="136" width="108" height="106" rx="10" fill="#E9F2FF"/>
+  <text x="366" y="176" text-anchor="middle" font-family="monospace" font-weight="700" font-size="22" fill="#1554D1">.TNS</text>
+  <rect x="326" y="194" width="80" height="8" rx="4" fill="#0E7C5B"/>
+  <rect x="326" y="212" width="60" height="8" rx="4" fill="#334155"/>
+  <!-- Calculator keypad dots -->
+  <circle cx="332" cy="272" r="9" fill="#334155"/>
+  <circle cx="366" cy="272" r="9" fill="#334155"/>
+  <circle cx="400" cy="272" r="9" fill="#1554D1"/>
+  <circle cx="332" cy="304" r="9" fill="#334155"/>
+  <circle cx="366" cy="304" r="9" fill="#334155"/>
+  <circle cx="400" cy="304" r="9" fill="#334155"/>
+  <circle cx="332" cy="336" r="9" fill="#334155"/>
+  <circle cx="366" cy="336" r="9" fill="#334155"/>
+  <circle cx="400" cy="336" r="9" fill="#0E7C5B"/>
+  <rect x="322" y="362" width="88" height="16" rx="8" fill="#1E293B"/>
+  <!-- Label bar -->
+  <text x="256" y="438" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="700" font-size="30" letter-spacing="1" fill="#E2E8F0">TXT → TNS</text>
+</svg>

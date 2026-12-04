@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>TXT to TNS Converter — Kalkulator TI-Nspire</title>
+    <link rel="icon" type="image/svg+xml" href="../assets/icon.svg" />
+    <link rel="stylesheet" href="./ui/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+              <rect x="2" y="2" width="28" height="28" rx="7" fill="currentColor" opacity="0.12" />
+              <rect x="6" y="6" width="20" height="11" rx="2.5" stroke="currentColor" stroke-width="2" />
+              <path d="M9 11.5h14M10 22h3M15 22h2M20 22h3M10 25.5h3M15 25.5h2M20 25.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div>
+            <h1>TXT to TNS Converter</h1>
+            <p class="subtitle">Offline konwerter dokumentów na TI-Nspire (.tns)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="runtimeBadge" class="runtime-badge">Offline</span>
+          <button id="themeToggleBtn" type="button" class="icon-btn" title="Przełącz motyw" aria-label="Przełącz motyw jasny lub ciemny">
+            Motyw
+          </button>
+        </div>
+      </header>
+
+      <nav class="mobile-tabs" aria-label="Widok aplikacji">
+        <button type="button" class="mobile-tab is-active" data-tab="input">Pliki i opcje</button>
+        <button type="button" class="mobile-tab" data-tab="preview">
+          Ekran TI-Nspire <span id="mobilePageBadge" class="tab-count hidden">0</span>
+        </button>
+      </nav>
+
+      <main class="workspace">
+        <section id="panelInput" class="panel panel-input is-visible">
+          <div class="mode-switch" role="tablist" aria-label="Źródło danych">
+            <button type="button" role="tab" aria-selected="true" class="mode-btn is-active" data-mode="files">
+              Z pliku (PDF, DOCX, TXT, TDP…)
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="mode-btn" data-mode="text">
+              Wklej lub napisz tekst
+            </button>
+          </div>
+
+          <div id="filesModePane" class="pane">
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Wybierz lub upuść pliki do konwersji">
+              <input
+                id="fileInput"
+                type="file"
+                multiple
+                accept=".txt,.md,.pdf,.docx,.odt,.rtf,.xlsx,.ods,.csv,.tsv,.html,.htm,.tdp,.tns,.log,.py,.lua,.json,.xml"
+                hidden
+              />
+              <div class="dropzone-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <path d="M12 18v-6"/>
+                  <path d="m9.5 14.5 2.5-2.5 2.5 2.5"/>
+                </svg>
+              </div>
+              <p class="dropzone-title">Upuść pliki tutaj lub wybierz z urządzenia</p>
+              <p class="dropzone-formats">
+                Obsługiwane: PDF, DOCX, TXT, TDP, MD, RTF, ODT, XLSX, ODS, CSV, HTML, TNS
+              </p>
+              <button id="pickFilesBtn" type="button" class="btn btn-primary">
+                Wybierz pliki
+              </button>
+            </div>
+
+            <div id="queueWrap" class="queue-wrap hidden">
+              <div class="section-head">
+                <h2>Kolejka konwersji (<span id="queueCount">0</span>)</h2>
+                <div class="queue-head-actions">
+                  <button id="clearQueueBtn" type="button" class="btn btn-ghost btn-sm">Wyczyść</button>
+                  <button id="saveAllBtn" type="button" class="btn btn-accent btn-sm hidden">Zapisz wszystkie (.tns)</button>
+                </div>
+              </div>
+              <ul id="queueList" class="queue-list"></ul>
+            </div>
+          </div>
+
+          <div id="textModePane" class="pane hidden">
+            <div class="field-row">
+              <label for="manualTitle">Nazwa dokumentu (.tns)</label>
+              <div class="inline-field">
+                <input id="manualTitle" type="text" value="moje_notatki" maxlength="40" placeholder="np. wzory_fizyka" />
+                <button id="insertSampleBtn" type="button" class="btn btn-ghost btn-sm">Wstaw przykład</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <label for="manualText">Treść notatki (obsługuje # nagłówki i wzory np. \frac{a}{b})</label>
+              <textarea
+                id="manualText"
+                rows="10"
+                placeholder="Wpisz lub wklej tekst notatek, definicje, kod albo wzory..."
+              ></textarea>
+            </div>
+            <div class="manual-actions">
+              <button id="convertTextBtn" type="button" class="btn btn-primary">
+                Konwertuj tekst na .tns
+              </button>
+            </div>
+          </div>
+
+          <details class="settings-box" open>
+            <summary>Ustawienia formatu TI-Nspire</summary>
+            <div class="settings-grid">
+              <label class="setting-item">
+                <span>Rozmiar czcionki</span>
+                <select id="optFontSize">
+                  <option value="11" selected>11 pt (standardowa TI)</option>
+                  <option value="10">10 pt (więcej tekstu)</option>
+                  <option value="9">9 pt (gęsta ściąga)</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Zawijanie wiersza</span>
+                <select id="optWrapWidth">
+                  <option value="42">42 znaki (wąski margines)</option>
+                  <option value="48" selected>48 znaków (ekran CX / CX II)</option>
+                  <option value="56">56 znaków (szerzej, czcionka 9 pt)</option>
+                  <option value="0">Bez zawijania</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Wzory 2D (Math Box)</span>
+                <select id="optMathMode">
+                  <option value="smart" selected>Auto (ułamki, potęgi, indeksy)</option>
+                  <option value="plain">Tylko zwykły tekst</option>
+                </select>
+              </label>
+              <label class="setting-item">
+                <span>Limit znaków na kartę</span>
+                <select id="optMaxChars">
+                  <option value="8000">8 000 znaków</option>
+                  <option value="11000" selected>11 000 znaków (zalecane)</option>
+                  <option value="11500">11 500 znaków (maksimum)</option>
+                </select>
+              </label>
+            </div>
+            <label class="checkbox-line">
+              <input id="optStyleHeadings" type="checkbox" checked />
+              <span>Pogrubiaj nagłówki (# Tytuł, tytuły z DOCX/ODT/HTML)</span>
+            </label>
+          </details>
+        </section>
+
+        <section id="panelPreview" class="panel panel-preview">
+          <div class="preview-header">
+            <div>
+              <h2 id="previewTitle">Podgląd TI-Nspire CX</h2>
+              <p id="previewMeta" class="preview-meta">Dodaj plik albo wklej tekst, aby zobaczyć strony kalkulatora.</p>
+            </div>
+            <div id="exportActions" class="export-actions hidden">
+              <button id="editExtractedBtn" type="button" class="btn btn-ghost btn-sm">Edytuj tekst</button>
+              <button id="shareTnsBtn" type="button" class="btn btn-ghost hidden">Udostępnij</button>
+              <button id="saveTnsBtn" type="button" class="btn btn-accent">Zapisz .tns</button>
+            </div>
+          </div>
+
+          <div id="warningsBox" class="warnings-box hidden" role="status"></div>
+
+          <div id="editDrawer" class="edit-drawer hidden">
+            <div class="edit-drawer-head">
+              <span>Edycja wyodrębnionego tekstu przed zapisem</span>
+              <div class="edit-drawer-btns">
+                <button id="applyEditBtn" type="button" class="btn btn-primary btn-sm">Zastosuj i przelicz .tns</button>
+                <button id="cancelEditBtn" type="button" class="btn btn-ghost btn-sm">Zamknij</button>
+              </div>
+            </div>
+            <textarea id="editExtractedArea" rows="8"></textarea>
+          </div>
+
+          <div class="calc-chassis">
+            <div class="calc-bezel">
+              <div class="calc-statusbar">
+                <span id="calcTabIndicator" class="calc-tab">1.1</span>
+                <span id="calcDocLabel" class="calc-doc-label">TI.Notepad</span>
+                <span id="calcByteLabel" class="calc-bytes">0 B</span>
+              </div>
+              <div id="calcScreen" class="calc-screen">
+                <div class="empty-screen">
+                  <p>Brak wybranego dokumentu</p>
+                  <small>
+                    Gotowy plik .tns prześlesz na kalkulator przez TI-Nspire Student Software,
+                    N-Link lub bezpośrednio kablem OTG.
+                  </small>
+                </div>
+              </div>
+            </div>
+            <div id="pagePager" class="page-pager hidden">
+              <button id="prevPageBtn" type="button" class="btn btn-ghost btn-sm">Poprzednia</button>
+              <span id="pageLabel" class="page-label">Karta 1 z 1</span>
+              <button id="nextPageBtn" type="button" class="btn btn-ghost btn-sm">Następna</button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="./ui/main.ts"></script>
+  </body>
+</html>
