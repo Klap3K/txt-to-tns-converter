@@ -152,6 +152,61 @@ describe("UI Smoke, Symbol Panel & End-to-End Flow", () => {
     expect(textarea.value).toBe("√(x+1) oraz ²");
   });
 
+  it("toggles superscript/subscript like Word and keeps a degree slot on roots", async () => {
+    await import("../src/ui/main");
+
+    document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="text"]')!.click();
+    const lineInput = document.querySelector<HTMLTextAreaElement>("#manualVisualHost .ve-line-input")!;
+    lineInput.value = "x";
+    lineInput.focus();
+    lineInput.setSelectionRange(1, 1);
+    lineInput.dispatchEvent(new Event("input"));
+
+    const toolbar = document.getElementById("manualVisualToolbar")!;
+    const supBtn = toolbar.querySelector<HTMLButtonElement>('.ve-tool-btn[data-action="sup"]')!;
+    const subBtn = toolbar.querySelector<HTMLButtonElement>('.ve-tool-btn[data-action="sub"]')!;
+    const rootBtn = toolbar.querySelector<HTMLButtonElement>('.ve-tool-btn[data-action="root"]')!;
+    const raw = document.getElementById("manualText") as HTMLTextAreaElement;
+
+    supBtn.click();
+    const supInput = document.querySelector<HTMLInputElement>("#manualVisualHost .ve-sup input")!;
+    expect(supInput).not.toBeNull();
+    expect(document.activeElement).toBe(supInput);
+    expect(supBtn.getAttribute("aria-pressed")).toBe("true");
+
+    supInput.value = "2";
+    supInput.dispatchEvent(new Event("input"));
+    expect(raw.value).toBe("x²");
+
+    // Pressing the active toggle again returns to normal text (Word-style off).
+    supBtn.click();
+    expect(document.querySelector("#manualVisualHost .ve-sup")).toBeNull();
+    expect(raw.value).toBe("x2");
+
+    // Switching to the other toggle on the same box is done in place when inside a script.
+    subBtn.click();
+    const subInput = document.querySelector<HTMLInputElement>("#manualVisualHost .ve-sub input")!;
+    expect(subInput).not.toBeNull();
+    expect(subBtn.getAttribute("aria-pressed")).toBe("true");
+    supBtn.click();
+    expect(document.querySelector("#manualVisualHost .ve-sub")).toBeNull();
+    expect(document.querySelector("#manualVisualHost .ve-sup input")).not.toBeNull();
+    supBtn.click();
+    expect(raw.value).toBe("x2");
+
+    // Roots carry an editable degree field next to the radical.
+    rootBtn.click();
+    const degInput = document.querySelector<HTMLInputElement>("#manualVisualHost .ve-root-deg input")!;
+    const bodyInput = document.querySelector<HTMLInputElement>("#manualVisualHost .ve-root-body input")!;
+    expect(degInput).not.toBeNull();
+    expect(bodyInput).not.toBeNull();
+    degInput.value = "3";
+    degInput.dispatchEvent(new Event("input"));
+    bodyInput.value = "27";
+    bodyInput.dispatchEvent(new Event("input"));
+    expect(raw.value).toContain("\\sqrt[3]{27}");
+  });
+
   it("switches theme and toggles math mode on queued entries", async () => {
     await import("../src/ui/main");
 

@@ -57,7 +57,8 @@ function normalizeAstTree(lines: MathNode[][]): MathNode[][] {
       if (n.kind === "root") {
         return {
           kind: "root",
-          deg: n.deg ? normalizeNodes(n.deg) : undefined,
+          // Every root keeps a degree slot so it can be typed like on the calculator.
+          deg: normalizeNodes(n.deg ?? [{ kind: "text", text: "" }]),
           body: normalizeNodes(n.body),
         };
       }
@@ -204,6 +205,8 @@ export class VisualMathEditor {
   private navUpBtn?: HTMLButtonElement;
   private navDownBtn?: HTMLButtonElement;
   private navExitBtn?: HTMLButtonElement;
+  private supBtn?: HTMLButtonElement;
+  private subBtn?: HTMLButtonElement;
 
   constructor(opts: VisualMathEditorOptions) {
     this.host = opts.host;
@@ -370,34 +373,62 @@ export class VisualMathEditor {
   private renderToolbar(): void {
     if (!this.toolbarHost) return;
     this.toolbarHost.innerHTML = "";
-    const items: Array<{
+    type ToolItem = {
       label: string;
       title: string;
+      actionName: string;
       action: () => void;
-      ref?: "up" | "down" | "exit";
-    }> = [
-      { label: "a/b Ułamek", title: "Wstaw ułamek z polem góra i dół", action: () => this.triggerSymbol("op-frac") },
-      { label: "√□", title: "Pierwiastek kwadratowy", action: () => this.triggerSymbol("op-sqrt") },
-      { label: "xⁿ", title: "Potęga / indeks górny", action: () => this.triggerSymbol("scr-action-sup") },
-      { label: "xₙ", title: "Indeks dolny", action: () => this.triggerSymbol("scr-action-sub") },
-      { label: "↑ Góra", title: "Przejdź do licznika / góry", action: () => this.jumpVertical("up"), ref: "up" },
-      { label: "↓ Dół", title: "Przejdź do mianownika / dołu", action: () => this.jumpVertical("down"), ref: "down" },
-      { label: "→ Wyjdź", title: "Wyjdź za bieżący blok wzoru", action: () => this.exitCurrentWidget(), ref: "exit" },
-      { label: "↵ Linia", title: "Nowy wiersz poniżej", action: () => this.insertLineBreakAtActive() },
+      ref?: "up" | "down" | "exit" | "sup" | "sub";
+    };
+    const groups: Array<{ label: string; items: ToolItem[] }> = [
+      {
+        label: "Wstaw",
+        items: [
+          { label: "a/b", title: "Ułamek z polem góra i dół", actionName: "frac", action: () => this.triggerSymbol("op-frac") },
+          { label: "√", title: "Pierwiastek — stopień wpisz w pole nad znakiem", actionName: "root", action: () => this.triggerSymbol("op-sqrt") },
+          { label: "xⁿ", title: "Potęga (przełącznik indeksu górnego)", actionName: "sup", action: () => this.triggerSymbol("scr-action-sup"), ref: "sup" },
+          { label: "xₙ", title: "Indeks dolny (przełącznik)", actionName: "sub", action: () => this.triggerSymbol("scr-action-sub"), ref: "sub" },
+        ],
+      },
+      {
+        label: "Ruch",
+        items: [
+          { label: "↑", title: "Przejdź do licznika / góry", actionName: "up", action: () => this.jumpVertical("up"), ref: "up" },
+          { label: "↓", title: "Przejdź do mianownika / dołu", actionName: "down", action: () => this.jumpVertical("down"), ref: "down" },
+          { label: "→", title: "Wyjdź za bieżący blok wzoru", actionName: "exit", action: () => this.exitCurrentWidget(), ref: "exit" },
+          { label: "↵", title: "Nowy wiersz poniżej", actionName: "line", action: () => this.insertLineBreakAtActive() },
+        ],
+      },
     ];
 
-    for (const item of items) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "ve-tool-btn";
-      btn.textContent = item.label;
-      btn.title = item.title;
-      btn.onmousedown = (ev) => ev.preventDefault();
-      btn.onclick = () => item.action();
-      if (item.ref === "up") this.navUpBtn = btn;
-      if (item.ref === "down") this.navDownBtn = btn;
-      if (item.ref === "exit") this.navExitBtn = btn;
-      this.toolbarHost.append(btn);
+    for (const group of groups) {
+      const groupEl = document.createElement("div");
+      groupEl.className = "ve-tool-group";
+      groupEl.setAttribute("role", "group");
+      groupEl.setAttribute("aria-label", group.label);
+      for (const item of group.items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ve-tool-btn";
+        btn.textContent = item.label;
+        btn.title = item.title;
+        btn.dataset.action = item.actionName;
+        btn.onmousedown = (ev) => ev.preventDefault();
+        btn.onclick = () => item.action();
+        if (item.ref === "up") this.navUpBtn = btn;
+        if (item.ref === "down") this.navDownBtn = btn;
+        if (item.ref === "exit") this.navExitBtn = btn;
+        if (item.ref === "sup") {
+          this.supBtn = btn;
+          btn.setAttribute("aria-pressed", "false");
+        }
+        if (item.ref === "sub") {
+          this.subBtn = btn;
+          btn.setAttribute("aria-pressed", "false");
+        }
+        groupEl.append(btn);
+      }
+      this.toolbarHost.append(groupEl);
     }
     this.updateNavButtonStates();
   }
@@ -429,6 +460,23 @@ export class VisualMathEditor {
     if (this.navUpBtn) this.navUpBtn.disabled = !insidePath || topStep?.branch !== "den";
     if (this.navDownBtn) this.navDownBtn.disabled = !insidePath || topStep?.branch !== "num";
     if (this.navExitBtn) this.navExitBtn.disabled = !insidePath;
+    const script = this.getActiveScriptKind();
+    if (this.supBtn) {
+      this.supBtn.classList.toggle("is-active", script === "sup");
+      this.supBtn.setAttribute("aria-pressed", String(script === "sup"));
+    }
+    if (this.subBtn) {
+      this.subBtn.classList.toggle("is-active", script === "sub");
+      this.subBtn.setAttribute("aria-pressed", String(script === "sub"));
+    }
+  }
+
+  private getActiveScriptKind(): "sub" | "sup" | null {
+    const step = this.activeLoc.path[this.activeLoc.path.length - 1];
+    if (!step) return null;
+    const parent = this.getSlotArray(this.activeLoc.lineIdx, this.activeLoc.path.slice(0, -1));
+    const node = parent?.[step.nodeIndex];
+    return node?.kind === "script" ? node.script : null;
   }
 
   private locEquals(a: SlotLocation, b: SlotLocation): boolean {
@@ -471,8 +519,16 @@ export class VisualMathEditor {
     }
   }
 
-  private sizeInputElement(el: InputElement, isWrappedRootText: boolean): void {
+  private sizeInputElement(el: InputElement, isWrappedRootText: boolean, compact = false): void {
     const val = el.value;
+    if (compact) {
+      this.measureSpan.textContent = val || "";
+      const measured = this.measureSpan.getBoundingClientRect().width;
+      const size = measured > 0 ? Math.ceil(measured) + 4 : val ? val.length * 9 : 8;
+      el.style.width = `${Math.max(val ? 12 : 8, size)}px`;
+      el.classList.toggle("is-empty", val.length === 0);
+      return;
+    }
     if (isWrappedRootText && el instanceof HTMLTextAreaElement) {
       const shouldWrap = val.length > 26 || val.includes(" ") && val.length > 20;
       if (shouldWrap) {
@@ -491,9 +547,10 @@ export class VisualMathEditor {
     this.measureSpan.textContent = val || "";
     const measured = this.measureSpan.getBoundingClientRect().width;
     if (measured > 0) {
-      el.style.width = `${Math.max(val ? 16 : 24, Math.ceil(measured) + 12)}px`;
+      // Empty separators between widgets stay narrow so scripts sit next to their base.
+      el.style.width = `${Math.max(val ? 16 : 8, Math.ceil(measured) + 12)}px`;
     } else {
-      const approxCh = Math.max(val ? val.length + 1 : 2.2, 2.2);
+      const approxCh = Math.max(val ? val.length + 1 : 1, 1);
       el.style.width = `${approxCh}ch`;
     }
     el.classList.toggle("is-empty", val.length === 0);
@@ -503,7 +560,8 @@ export class VisualMathEditor {
     nodes: MathNode[],
     lineIdx: number,
     path: SlotPathStep[],
-    allowWrapText: boolean
+    allowWrapText: boolean,
+    compact = false
   ): DocumentFragment {
     const frag = document.createDocumentFragment();
     const isLinePlaceholderOnly = path.length === 0 && nodes.length === 1;
@@ -519,7 +577,9 @@ export class VisualMathEditor {
           input.className = "ve-input ve-line-input";
         } else {
           input.type = "text";
-          input.className = "ve-input ve-slot-input";
+          input.className = compact
+            ? "ve-input ve-slot-input ve-compact"
+            : "ve-input ve-slot-input";
         }
         input.setAttribute("enterkeyhint", "enter");
         input.setAttribute("autocomplete", "off");
@@ -529,13 +589,15 @@ export class VisualMathEditor {
 
         if (isLinePlaceholderOnly && lineIdx === 0 && this.lines.length === 1 && !node.text) {
           input.placeholder = "Wpisz tekst albo kliknij a/b, √, xⁿ…";
+        } else if (path[path.length - 1]?.branch === "deg") {
+          input.placeholder = "n";
         } else if (path.length > 0) {
           input.placeholder = "□";
         }
 
         const loc: SlotLocation = { lineIdx, path: [...path], tokenIdx };
         this.inputs.push({ el: input, loc });
-        this.sizeInputElement(input, useTextarea);
+        this.sizeInputElement(input, useTextarea, compact);
 
         const syncCaret = () => {
           this.activeLoc = loc;
@@ -558,7 +620,7 @@ export class VisualMathEditor {
             this.syncTextFromAst(true);
             return;
           }
-          this.sizeInputElement(input, useTextarea);
+          this.sizeInputElement(input, useTextarea, compact);
           syncCaret();
           this.syncTextFromAst(true);
         });
@@ -577,7 +639,7 @@ export class VisualMathEditor {
         const numWrap = document.createElement("span");
         numWrap.className = "ve-frac-slot ve-frac-num";
         numWrap.append(
-          this.renderSlotNodes(node.num, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "num" }], false)
+          this.renderSlotNodes(node.num, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "num" }], false, compact)
         );
 
         const bar = document.createElement("span");
@@ -586,7 +648,7 @@ export class VisualMathEditor {
         const denWrap = document.createElement("span");
         denWrap.className = "ve-frac-slot ve-frac-den";
         denWrap.append(
-          this.renderSlotNodes(node.den, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "den" }], false)
+          this.renderSlotNodes(node.den, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "den" }], false, compact)
         );
 
         wrap.append(numWrap, bar, denWrap);
@@ -600,14 +662,12 @@ export class VisualMathEditor {
         wrap.setAttribute("role", "group");
         wrap.setAttribute("aria-label", "Pierwiastek");
 
-        if (node.deg) {
-          const degWrap = document.createElement("span");
-          degWrap.className = "ve-root-deg";
-          degWrap.append(
-            this.renderSlotNodes(node.deg, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "deg" }], false)
-          );
-          wrap.append(degWrap);
-        }
+        const degWrap = document.createElement("span");
+        degWrap.className = "ve-root-deg";
+        degWrap.append(
+          this.renderSlotNodes(node.deg ?? [], lineIdx, [...path, { nodeIndex: tokenIdx, branch: "deg" }], false, true)
+        );
+        wrap.append(degWrap);
 
         const sign = document.createElement("span");
         sign.className = "ve-root-sign";
@@ -616,7 +676,7 @@ export class VisualMathEditor {
         const bodyWrap = document.createElement("span");
         bodyWrap.className = "ve-root-body";
         bodyWrap.append(
-          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false)
+          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false, compact)
         );
 
         wrap.append(sign, bodyWrap);
@@ -633,7 +693,7 @@ export class VisualMathEditor {
         const bodyWrap = document.createElement("span");
         bodyWrap.className = "ve-abs-body";
         bodyWrap.append(
-          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false)
+          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false, compact)
         );
         const rbar = document.createElement("span");
         rbar.className = "ve-abs-bar";
@@ -647,7 +707,7 @@ export class VisualMathEditor {
         const wrap = document.createElement("span");
         wrap.className = node.script === "sup" ? "ve-script ve-sup" : "ve-script ve-sub";
         wrap.append(
-          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false)
+          this.renderSlotNodes(node.body, lineIdx, [...path, { nodeIndex: tokenIdx, branch: "body" }], false, true)
         );
         frag.append(wrap);
       }
@@ -906,6 +966,98 @@ export class VisualMathEditor {
   }
 
   /**
+   * Word-style superscript/subscript toggle: pressing the active mode removes the script,
+   * pressing the other mode switches it. An empty selection opens a slot at the caret.
+   */
+  private toggleScript(kind: "sub" | "sup"): void {
+    const lineIdx = this.activeLoc.lineIdx;
+    const step = this.activeLoc.path[this.activeLoc.path.length - 1];
+    const parentPath = this.activeLoc.path.slice(0, -1);
+    const parentArr = this.getSlotArray(lineIdx, parentPath);
+    const existing = step && parentArr ? parentArr[step.nodeIndex] : undefined;
+
+    if (step && parentArr && existing && existing.kind === "script") {
+      if (existing.script !== kind) {
+        existing.script = kind;
+        existing.preferUnicode = true;
+        this.renderSurface();
+        this.syncTextFromAst(true);
+        this.focusLocation({ lineIdx, path: this.activeLoc.path, tokenIdx: 0 }, 0);
+        return;
+      }
+
+      const prefixLen = parentArr
+        .slice(0, step.nodeIndex)
+        .reduce((sum, n) => sum + (n.kind === "text" ? n.text.length : 0), 0);
+      const bodyLen = existing.body.reduce(
+        (sum, n) => sum + (n.kind === "text" ? n.text.length : 0),
+        0
+      );
+      parentArr.splice(step.nodeIndex, 1, ...existing.body);
+      const normalized = normalizeSlotArray(parentArr);
+      parentArr.splice(0, parentArr.length, ...normalized);
+      this.renderSurface();
+      this.syncTextFromAst(true);
+
+      let remaining = prefixLen + bodyLen;
+      let targetTok = 0;
+      for (let i = 0; i < normalized.length; i++) {
+        const n = normalized[i];
+        if (n.kind !== "text") continue;
+        targetTok = i;
+        if (remaining <= n.text.length) break;
+        remaining -= n.text.length;
+      }
+      this.focusLocation({ lineIdx, path: parentPath, tokenIdx: targetTok }, remaining);
+      return;
+    }
+
+    const arr = this.getSlotArray(lineIdx, this.activeLoc.path);
+    if (!arr) return;
+    const tokIdx = this.activeLoc.tokenIdx;
+    const node = arr[tokIdx];
+    if (!node || node.kind !== "text") return;
+
+    const reg = this.findInput(this.activeLoc);
+    const curText = reg ? reg.el.value : node.text;
+    const start = Math.max(0, Math.min(this.selStart, curText.length));
+    const end = Math.max(start, Math.min(this.selEnd, curText.length));
+    const before = curText.slice(0, start);
+    const selected = curText.slice(start, end);
+    const after = curText.slice(end);
+
+    const widget: MathNode = {
+      kind: "script",
+      script: kind,
+      body: selected
+        ? ensureSlotNodes(parseMathExpression(selected, { parseUnicodeScripts: true }))
+        : [{ kind: "text", text: "" }],
+      preferUnicode: true,
+    };
+
+    arr.splice(tokIdx, 1, { kind: "text", text: before }, widget, { kind: "text", text: after });
+    const normalized = normalizeSlotArray(arr);
+    arr.splice(0, arr.length, ...normalized);
+    const widgetIdx = normalized.indexOf(widget);
+
+    this.renderSurface();
+    this.syncTextFromAst(true);
+
+    if (selected) {
+      this.focusLocation({ lineIdx, path: this.activeLoc.path, tokenIdx: widgetIdx + 1 }, 0);
+    } else {
+      this.focusLocation(
+        {
+          lineIdx,
+          path: [...this.activeLoc.path, { nodeIndex: widgetIdx, branch: "body" }],
+          tokenIdx: 0,
+        },
+        0
+      );
+    }
+  }
+
+  /**
    * Inserts a symbol or interactive 2D calculator block at the current caret/selection and keeps focus active.
    */
   public applySymbol(item: TiSymbolItem): void {
@@ -920,6 +1072,11 @@ export class VisualMathEditor {
       this.onChange(outcome.value);
       this.rawTextarea.focus();
       this.rawTextarea.setSelectionRange(outcome.selectionStart, outcome.selectionEnd);
+      return;
+    }
+
+    if (item.scriptAction) {
+      this.toggleScript(item.scriptAction);
       return;
     }
 
@@ -950,10 +1107,11 @@ export class VisualMathEditor {
       };
       targetBranch = selected ? "den" : "num";
     } else if (item.id === "op-sqrt" || item.id === "op-cbrt" || item.id === "op-fourthrt") {
-      const deg = item.id === "op-cbrt" ? "3" : item.id === "op-fourthrt" ? "4" : undefined;
+      const deg = item.id === "op-cbrt" ? "3" : item.id === "op-fourthrt" ? "4" : "";
       widget = {
         kind: "root",
-        deg: deg ? [{ kind: "text", text: deg }] : undefined,
+        // Degree field is always present; empty means a plain square root.
+        deg: [{ kind: "text", text: deg }],
         body: ensureSlotNodes(parseMathExpression(selected, { parseUnicodeScripts: true })),
       };
       targetBranch = "body";
@@ -961,14 +1119,6 @@ export class VisualMathEditor {
       widget = {
         kind: "abs",
         body: ensureSlotNodes(parseMathExpression(selected, { parseUnicodeScripts: true })),
-      };
-      targetBranch = "body";
-    } else if (item.scriptAction) {
-      widget = {
-        kind: "script",
-        script: item.scriptAction,
-        body: [{ kind: "text", text: selected }],
-        preferUnicode: true,
       };
       targetBranch = "body";
     }
@@ -987,13 +1137,7 @@ export class VisualMathEditor {
       this.renderSurface();
       this.syncTextFromAst(true);
 
-      if (widget.kind === "script" && selected.length > 0) {
-        // Selected text was converted to sub/superscript: place caret right after script
-        this.focusLocation(
-          { lineIdx: this.activeLoc.lineIdx, path: this.activeLoc.path, tokenIdx: newWidgetIdx + 1 },
-          0
-        );
-      } else if (widget.kind !== "frac" && selected.length > 0) {
+      if (widget.kind !== "frac" && selected.length > 0) {
         // Selected text wrapped in root/abs: place caret right after widget
         this.focusLocation(
           { lineIdx: this.activeLoc.lineIdx, path: this.activeLoc.path, tokenIdx: newWidgetIdx + 1 },

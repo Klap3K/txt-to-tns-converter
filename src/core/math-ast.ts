@@ -260,6 +260,8 @@ export function serializeMathExpression(nodes: MathNode[]): string {
         break;
       case "script": {
         const raw = serializeMathExpression(node.body);
+        // Empty script boxes are transient editor affordances, not document content.
+        if (!raw.trim()) break;
         const onlyPlainText = node.body.every((n) => n.kind === "text");
         if (onlyPlainText && node.preferUnicode) {
           const uni = toUnicodeScript(
