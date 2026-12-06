@@ -13,6 +13,7 @@ import {
   syncNativeThemeBar,
 } from "../platform/bridge";
 import { VisualMathEditor, renderMathFormulaToContainer } from "./visual-editor";
+import { currentVersion, fetchLatestUpdate } from "./update-check";
 
 interface QueueEntry {
   id: string;
@@ -979,6 +980,30 @@ function bindEvents(): void {
   };
 }
 
+function initUpdateCheck(): void {
+  // __APP_VERSION__ comes from vite `define`; it is absent under vitest/node,
+  // so the check (and its network fetch) only runs in the real built app.
+  if (currentVersion() === null) return;
+  const banner = byId<HTMLDivElement>("updateBanner");
+  const text = byId<HTMLSpanElement>("updateBannerText");
+  const installBtn = byId<HTMLButtonElement>("updateInstallBtn");
+  const dismissBtn = byId<HTMLButtonElement>("updateDismissBtn");
+  void fetchLatestUpdate()
+    .then((update) => {
+      if (!update) return;
+      text.textContent = `Dostępna nowa wersja ${update.version}`;
+      installBtn.onclick = () => {
+        const url =
+          detectRuntime() === "android" ? (update.apkUrl ?? update.releaseUrl) : update.releaseUrl;
+        const win = window.open(url, "_blank");
+        if (!win) window.location.href = url;
+      };
+      dismissBtn.onclick = () => banner.classList.add("hidden");
+      banner.classList.remove("hidden");
+    })
+    .catch(() => undefined); // brak sieci — aplikacja działa offline bez komunikatu
+}
+
 initTheme();
 loadSavedState();
 manualEditor.setValue(els.manualText.value);
@@ -989,6 +1014,7 @@ renderRecentSymbols();
 renderSymbolGrid();
 renderQueue();
 renderPreview();
+initUpdateCheck();
 
 if (els.manualText.value.trim().length > 0) {
   void upsertManualEntry(false);
