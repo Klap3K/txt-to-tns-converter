@@ -1,6 +1,6 @@
 {
   "name": "txt-to-tns-converter",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Offline converter for PDF, DOCX, TXT, RTF, ODT, XLSX, CSV, HTML, MD and TDP files into TI-Nspire (.tns) calculator documents for PC and Android.",
   "type": "module",

@@ -34,11 +34,66 @@ describe("UI Smoke, Symbol Panel & End-to-End Flow", () => {
     expect(document.getElementById("exportActions")!.classList.contains("hidden")).toBe(false);
   });
 
-  it("searches symbols with Polish/English aliases, inserts at caret, restores focus, and persists recently used", async () => {
+  it("renders calculator 2D fractions with editable top/bottom fields and prioritizes 'uł' -> ułamek", async () => {
     await import("../src/ui/main");
 
     document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="text"]')!.click();
+
+    // Type "C=" into the visual calculator editor
+    const lineInput = document.querySelector<HTMLTextAreaElement>("#manualVisualHost .ve-line-input")!;
+    expect(lineInput).not.toBeNull();
+    lineInput.value = "C=";
+    lineInput.focus();
+    lineInput.setSelectionRange(2, 2);
+    lineInput.dispatchEvent(new Event("input"));
+
+    // Search "Uł" — fraction must rank #1 above omega/pulsacja
+    const searchInput = document.getElementById("symbolSearchInput") as HTMLInputElement;
+    searchInput.value = "Uł";
+    searchInput.dispatchEvent(new Event("input"));
+    const firstMatch = document.querySelector<HTMLButtonElement>("#symbolGrid .symbol-item")!;
+    expect(firstMatch.dataset.symbolId).toBe("op-frac");
+
+    // Click ułamek -> creates visual stacked .ve-frac with top (numerator) focused
+    firstMatch.click();
+    const fracEl = document.querySelector("#manualVisualHost .ve-frac")!;
+    expect(fracEl).not.toBeNull();
+
+    const numInput = fracEl.querySelector<HTMLInputElement>(".ve-frac-num input")!;
+    const denInput = fracEl.querySelector<HTMLInputElement>(".ve-frac-den input")!;
+    expect(document.activeElement).toBe(numInput);
+
+    // Type numerator "2", jump down to denominator via ↓ Dół toolbar/key, type "3"
+    numInput.value = "2";
+    numInput.dispatchEvent(new Event("input"));
+    numInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(denInput);
+
+    denInput.value = "3";
+    denInput.dispatchEvent(new Event("input"));
+
+    const rawTextarea = document.getElementById("manualText") as HTMLTextAreaElement;
+    expect(rawTextarea.value).toBe("C=\\frac{2}{3}");
+
+    // Convert and verify preview renders stacked 2D fraction
+    document.getElementById("convertTextBtn")!.click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    const calcFrac = document.querySelector("#calcScreen .ti2d-frac")!;
+    expect(calcFrac).not.toBeNull();
+    expect(calcFrac.querySelector(".ti2d-frac-num")!.textContent).toBe("2");
+    expect(calcFrac.querySelector(".ti2d-frac-den")!.textContent).toBe("3");
+  });
+
+  it("supports raw LaTeX mode, searches aliases, inserts at caret, restores focus, and docks panel into edit drawer", async () => {
+    await import("../src/ui/main");
+
+    document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="text"]')!.click();
+    const modeToggle = document.getElementById("manualModeToggleBtn") as HTMLButtonElement;
+    modeToggle.click(); // Switch to raw LaTeX mode
+
     const textarea = document.getElementById("manualText") as HTMLTextAreaElement;
+    expect(textarea.classList.contains("hidden")).toBe(false);
     textarea.value = "Wzór: C = 10 F";
     textarea.focus();
     textarea.setSelectionRange(13, 13);
@@ -63,12 +118,23 @@ describe("UI Smoke, Symbol Panel & End-to-End Flow", () => {
     expect(recentWrap.classList.contains("hidden")).toBe(false);
     expect(recentWrap.textContent).toContain("μ");
     expect(JSON.parse(localStorage.getItem("txt-to-tns-recent-symbols") || "[]")).toContain("gr-mu");
+
+    // Convert and open editDrawer -> symbolPanel docks inside editDrawer for mobile editing
+    document.getElementById("convertTextBtn")!.click();
+    await new Promise((r) => setTimeout(r, 40));
+
+    document.getElementById("editExtractedBtn")!.click();
+    expect(document.getElementById("editSymbolMount")!.contains(document.getElementById("symbolPanel")!)).toBe(true);
+    document.getElementById("cancelEditBtn")!.click();
+    expect(document.getElementById("textSymbolMount")!.contains(document.getElementById("symbolPanel")!)).toBe(true);
   });
 
   it("wraps selection with root or converts selected text to superscript/subscript", async () => {
     await import("../src/ui/main");
 
     document.querySelector<HTMLButtonElement>('.mode-btn[data-mode="text"]')!.click();
+    document.getElementById("manualModeToggleBtn")!.click();
+
     const textarea = document.getElementById("manualText") as HTMLTextAreaElement;
     textarea.value = "x+1 oraz 2";
     textarea.focus();

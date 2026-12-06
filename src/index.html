@@ -2,11 +2,9 @@
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
-    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#eef1f4" />
     <title>TXT to TNS Converter — Kalkulator TI-Nspire</title>
     <link rel="icon" type="image/svg+xml" href="../assets/icon.svg" />
     <link rel="stylesheet" href="./ui/styles.css" />
@@ -102,10 +100,18 @@
             <div class="field-row">
               <div class="label-with-hint">
                 <label for="manualText">Treść notatki</label>
-                <span class="field-hint">Zaznacz fragment i kliknij symbol, potęgę lub indeks poniżej</span>
+                <div class="editor-head-controls">
+                  <span class="field-hint">Kliknij góra/dół ułamka lub wstaw symbol poniżej</span>
+                  <button id="manualModeToggleBtn" type="button" class="btn btn-ghost btn-xs" title="Przełącz między widokiem kalkulatora 2D a surowym kodem LaTeX">
+                    Kod LaTeX
+                  </button>
+                </div>
               </div>
+              <div id="manualVisualHost" class="ve-host"></div>
+              <div id="manualVisualToolbar" class="ve-toolbar" aria-label="Skróty wzorów i nawigacja"></div>
               <textarea
                 id="manualText"
+                class="hidden"
                 rows="10"
                 placeholder="Wpisz lub wklej tekst notatek, wzory (np. \frac{a}{b}), indeksy (ε₀, xₙ) albo użyj panelu symboli poniżej..."
               ></textarea>
@@ -118,53 +124,55 @@
                 Panel symboli i działań
               </button>
             </div>
+
+            <div id="textSymbolMount">
+              <!-- Symbol, Subscript & Operator Picker Panel -->
+              <section id="symbolPanel" class="symbol-panel" aria-label="Panel symboli i działań TI-Nspire">
+                <div class="symbol-panel-head">
+                  <div>
+                    <h3>Symbole, indeksy i działania TI-Nspire</h3>
+                    <p class="symbol-panel-sub">Wstawia w miejscu kursora (lub obejmuje zaznaczenie) i zachowuje pełną zgodność z .tns</p>
+                  </div>
+                  <button id="collapseSymbolPanelBtn" type="button" class="btn btn-ghost btn-sm">Zwiń</button>
+                </div>
+
+                <div id="symbolPanelBody" class="symbol-panel-body">
+                  <div class="symbol-search-row">
+                    <input
+                      id="symbolSearchInput"
+                      type="search"
+                      placeholder="Szukaj np. ułamek, epsilon, mikro, phi, ohm, pierwiastek, potega…"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                    <button id="clearSymbolSearchBtn" type="button" class="btn btn-ghost btn-sm hidden">Wyczyść</button>
+                  </div>
+
+                  <div id="recentSymbolsWrap" class="recent-symbols hidden">
+                    <span class="recent-label">Ostatnio używane:</span>
+                    <div id="recentSymbolsList" class="recent-chips"></div>
+                  </div>
+
+                  <div id="symbolCategoryTabs" class="symbol-cats" role="tablist" aria-label="Kategorie symboli">
+                    <button type="button" class="cat-chip is-active" data-cat="all">Wszystkie</button>
+                    <button type="button" class="cat-chip" data-cat="greek">Greckie</button>
+                    <button type="button" class="cat-chip" data-cat="scripts">Indeksy i potęgi</button>
+                    <button type="button" class="cat-chip" data-cat="roots_ops">Pierwiastki i działania</button>
+                    <button type="button" class="cat-chip" data-cat="physics">Fizyka i elektronika</button>
+                  </div>
+
+                  <div id="symbolGrid" class="symbol-grid" role="list"></div>
+                  <p id="symbolEmptyState" class="symbol-empty hidden">Brak pasujących symboli dla podanego zapytania.</p>
+
+                  <p class="symbol-compat-note">
+                    Zgodność TI-Nspire: znaki greckie (μ U+03BC, Ω U+03A9, ε U+03B5, φ U+03C6) używają kanonicznych kodów czcionki TI;
+                    indeksy dolne/górne zapisują się natywnie w .tns (<code>fesub</code>/<code>fesup</code> oraz <code>0mathSubscript</code>/<code>0power</code>);
+                    ułamki i pierwiastki zapisują się jako natywne ramki Math Box.
+                  </p>
+                </div>
+              </section>
+            </div>
           </div>
-
-          <!-- Symbol, Subscript & Operator Picker Panel -->
-          <section id="symbolPanel" class="symbol-panel" aria-label="Panel symboli i działań TI-Nspire">
-            <div class="symbol-panel-head">
-              <div>
-                <h3>Symbole, indeksy i działania TI-Nspire</h3>
-                <p class="symbol-panel-sub">Wstawia w miejscu kursora (lub obejmuje zaznaczenie) i zachowuje pełną zgodność z .tns</p>
-              </div>
-              <button id="collapseSymbolPanelBtn" type="button" class="btn btn-ghost btn-sm">Zwiń</button>
-            </div>
-
-            <div id="symbolPanelBody" class="symbol-panel-body">
-              <div class="symbol-search-row">
-                <input
-                  id="symbolSearchInput"
-                  type="search"
-                  placeholder="Szukaj np. epsilon, mikro, phi, ohm, pierwiastek, indeks, potega, delta…"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-                <button id="clearSymbolSearchBtn" type="button" class="btn btn-ghost btn-sm hidden">Wyczyść</button>
-              </div>
-
-              <div id="recentSymbolsWrap" class="recent-symbols hidden">
-                <span class="recent-label">Ostatnio używane:</span>
-                <div id="recentSymbolsList" class="recent-chips"></div>
-              </div>
-
-              <div id="symbolCategoryTabs" class="symbol-cats" role="tablist" aria-label="Kategorie symboli">
-                <button type="button" class="cat-chip is-active" data-cat="all">Wszystkie</button>
-                <button type="button" class="cat-chip" data-cat="greek">Greckie</button>
-                <button type="button" class="cat-chip" data-cat="scripts">Indeksy i potęgi</button>
-                <button type="button" class="cat-chip" data-cat="roots_ops">Pierwiastki i działania</button>
-                <button type="button" class="cat-chip" data-cat="physics">Fizyka i elektronika</button>
-              </div>
-
-              <div id="symbolGrid" class="symbol-grid" role="list"></div>
-              <p id="symbolEmptyState" class="symbol-empty hidden">Brak pasujących symboli dla podanego zapytania.</p>
-
-              <p class="symbol-compat-note">
-                Zgodność TI-Nspire: znaki greckie (μ U+03BC, Ω U+03A9, ε U+03B5, φ U+03C6) używają kanonicznych kodów czcionki TI;
-                indeksy dolne/górne zapisują się natywnie w .tns (<code>fesub</code>/<code>fesup</code> oraz <code>0mathSubscript</code>/<code>0power</code>);
-                pierwiastki ∛/∜ i ułamki używają natywnych ramek Math Box.
-              </p>
-            </div>
-          </section>
 
           <details class="settings-box" open>
             <summary>Ustawienia formatu TI-Nspire</summary>
@@ -226,13 +234,17 @@
 
           <div id="editDrawer" class="edit-drawer hidden">
             <div class="edit-drawer-head">
-              <span>Edycja wyodrębnionego tekstu (panel symboli wstawia też tutaj)</span>
+              <span>Edycja wyodrębnionego tekstu</span>
               <div class="edit-drawer-btns">
+                <button id="editModeToggleBtn" type="button" class="btn btn-ghost btn-xs">Kod LaTeX</button>
                 <button id="applyEditBtn" type="button" class="btn btn-primary btn-sm">Zastosuj i przelicz .tns</button>
                 <button id="cancelEditBtn" type="button" class="btn btn-ghost btn-sm">Zamknij</button>
               </div>
             </div>
-            <textarea id="editExtractedArea" rows="8"></textarea>
+            <div id="editVisualHost" class="ve-host"></div>
+            <div id="editVisualToolbar" class="ve-toolbar" aria-label="Skróty wzorów i nawigacja"></div>
+            <textarea id="editExtractedArea" class="hidden" rows="8"></textarea>
+            <div id="editSymbolMount"></div>
           </div>
 
           <div class="calc-chassis">

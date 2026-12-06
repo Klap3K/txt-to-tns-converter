@@ -51,6 +51,29 @@ describe("TI-Nspire Symbol Catalog & .tns Compatibility", () => {
       const hits = searchTiSymbols(q);
       expect(hits.some((h) => h.symbol === expectedGlyph), `Query "${q}" should match ${expectedGlyph}`).toBe(true);
     }
+
+    // "Uł" must put fraction (op-frac) at index 0, ahead of omega/pulsacja
+    const ulHits = searchTiSymbols("Uł");
+    expect(ulHits[0]?.id).toBe("op-frac");
+  });
+
+  it("handles nested LaTeX braces inside prose lines cleanly into .tns math boxes", () => {
+    const res = convertTextToTns("Oblicz wartość \\frac{a^{2}}{b} oraz \\sqrt[3]{27}", {
+      documentName: "zagniezdzone",
+      mathMode: "smart",
+    });
+    const entries = parseTnsArchive(res.tnsBytes);
+    const xml = entries[1].xmlText || "";
+    const fmtxt = /<np:fmtxt>([\s\S]*?)<\/np:fmtxt>/.exec(xml)?.[1] || "";
+    const unescaped = fmtxt
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&amp;/g, "&");
+    expect(unescaped).toContain("0fraction");
+    expect(unescaped).toContain("0power");
+    expect(unescaped).toContain("0nroot");
   });
 
   it("applies symbols at caret and wraps/converts selected text accurately", () => {

@@ -6,6 +6,11 @@ const config: CapacitorConfig = {
   webDir: "dist",
   android: {
     allowMixedContent: false
+  },
+  plugins: {
+    SystemBars: {
+      insetsHandling: "native"
+    }
   }
 };
 

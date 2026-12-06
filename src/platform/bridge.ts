@@ -45,6 +45,38 @@ export interface SaveResult {
   message: string;
 }
 
+function isCanceledError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return msg.includes("cancel") || msg.includes("abort") || msg.includes("dismiss");
+}
+
+function buildUniqueTnsName(fileName: string): string {
+  const stem = fileName.replace(/\.tns$/i, "");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  return `${stem}_${stamp}.tns`;
+}
+
+/**
+ * Syncs Android system status/navigation bar icon contrast with the active app theme.
+ */
+export async function syncNativeThemeBar(theme: "light" | "dark"): Promise<void> {
+  const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.content = theme === "dark" ? "#11151c" : "#eef1f4";
+  }
+  if (detectRuntime() !== "android") return;
+  try {
+    const capAny = Capacitor as unknown as {
+      Plugins?: { SystemBars?: { setStyle?: (opts: { style: string }) => Promise<void> } };
+    };
+    await capAny.Plugins?.SystemBars?.setStyle?.({
+      style: theme === "dark" ? "DARK" : "LIGHT",
+    });
+  } catch {
+    // Ignore on unsupported older Android WebViews
+  }
+}
+
 /**
  * Saves a generated .tns file using the native platform API (Electron save dialog, Android Filesystem/Documents, or fallback download).
  */
@@ -77,22 +109,45 @@ export async function saveTnsOutput(fileName: string, bytes: Uint8Array): Promis
         message: `Zapisano w Dokumenty/${targetPath}`,
       };
     } catch {
-      // Fallback to app external/cache + share sheet
-      const cacheRes = await Filesystem.writeFile({
-        path: fileName,
-        data: base64,
-        directory: Directory.Cache,
-      });
-      await Share.share({
-        title: fileName,
-        text: "Plik .tns gotowy na kalkulator TI-Nspire",
-        url: cacheRes.uri,
-        dialogTitle: "Zapisz lub wyślij plik .tns",
-      });
-      return {
-        ok: true,
-        message: `Udostępniono plik ${fileName}`,
-      };
+      // On Android 11+ scoped storage, a stale file with the same name from a previous install can block overwrite
+      const uniquePath = `TXT-to-TNS/${buildUniqueTnsName(fileName)}`;
+      try {
+        await Filesystem.writeFile({
+          path: uniquePath,
+          data: base64,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+        return {
+          ok: true,
+          message: `Zapisano w Dokumenty/${uniquePath}`,
+        };
+      } catch {
+        // Fallback to app cache + native Share Sheet so the user can save anywhere
+        try {
+          const cacheRes = await Filesystem.writeFile({
+            path: fileName,
+            data: base64,
+            directory: Directory.Cache,
+          });
+          await Share.share({
+            title: fileName,
+            text: "Plik .tns gotowy na kalkulator TI-Nspire",
+            url: cacheRes.uri,
+            dialogTitle: "Zapisz lub wyślij plik .tns",
+          });
+          return {
+            ok: true,
+            message: `Udostępniono plik ${fileName}`,
+          };
+        } catch (shareErr) {
+          if (isCanceledError(shareErr)) {
+            return { ok: false, message: "Anulowano zapis / udostępnianie pliku." };
+          }
+          const reason = shareErr instanceof Error ? shareErr.message : String(shareErr);
+          return { ok: false, message: `Nie udało się zapisać pliku: ${reason}` };
+        }
+      }
     }
   }
 
@@ -117,19 +172,27 @@ export async function saveTnsOutput(fileName: string, bytes: Uint8Array): Promis
 export async function shareTnsOutput(fileName: string, bytes: Uint8Array): Promise<SaveResult> {
   const runtime = detectRuntime();
   if (runtime === "android") {
-    const base64 = uint8ToBase64(bytes);
-    const written = await Filesystem.writeFile({
-      path: fileName,
-      data: base64,
-      directory: Directory.Cache,
-    });
-    await Share.share({
-      title: fileName,
-      text: "Przekonwertowany dokument .tns dla TI-Nspire",
-      url: written.uri,
-      dialogTitle: "Wyślij plik .tns",
-    });
-    return { ok: true, message: `Otwarto okno udostępniania dla ${fileName}` };
+    try {
+      const base64 = uint8ToBase64(bytes);
+      const written = await Filesystem.writeFile({
+        path: fileName,
+        data: base64,
+        directory: Directory.Cache,
+      });
+      await Share.share({
+        title: fileName,
+        text: "Przekonwertowany dokument .tns dla TI-Nspire",
+        url: written.uri,
+        dialogTitle: "Wyślij plik .tns",
+      });
+      return { ok: true, message: `Udostępniono plik ${fileName}` };
+    } catch (err) {
+      if (isCanceledError(err)) {
+        return { ok: false, message: "Anulowano udostępnianie." };
+      }
+      const reason = err instanceof Error ? err.message : String(err);
+      return { ok: false, message: `Błąd udostępniania: ${reason}` };
+    }
   }
   return saveTnsOutput(fileName, bytes);
 }
@@ -157,6 +220,46 @@ export async function saveBatchTnsOutput(
     };
   }
 
+  if (runtime === "android") {
+    let saved = 0;
+    for (const item of items) {
+      const base64 = uint8ToBase64(item.bytes);
+      const targetPath = `TXT-to-TNS/${item.name}`;
+      try {
+        await Filesystem.writeFile({
+          path: targetPath,
+          data: base64,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+        saved++;
+      } catch {
+        try {
+          await Filesystem.writeFile({
+            path: `TXT-to-TNS/${buildUniqueTnsName(item.name)}`,
+            data: base64,
+            directory: Directory.Documents,
+            recursive: true,
+          });
+          saved++;
+        } catch {
+          // Stop batch without spamming multiple Share dialogs
+          break;
+        }
+      }
+    }
+    if (saved === 0) {
+      return {
+        ok: false,
+        message: "Brak dostępu do folderu Dokumenty — zapisz lub wyślij pojedyncze pliki.",
+      };
+    }
+    return {
+      ok: true,
+      message: `Zapisano ${saved}/${items.length} plików w Dokumenty/TXT-to-TNS/`,
+    };
+  }
+
   let saved = 0;
   for (const item of items) {
     const res = await saveTnsOutput(item.name, item.bytes);
@@ -164,9 +267,6 @@ export async function saveBatchTnsOutput(
   }
   return {
     ok: saved > 0,
-    message:
-      runtime === "android"
-        ? `Zapisano ${saved}/${items.length} plików w Dokumenty/TXT-to-TNS/`
-        : `Zapisano ${saved}/${items.length} plików .tns`,
+    message: `Zapisano ${saved}/${items.length} plików .tns`,
   };
 }

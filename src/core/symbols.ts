@@ -1037,21 +1037,54 @@ export function normalizeSearchQuery(input: string): string {
     .trim();
 }
 
+function scoreSymbolMatch(item: TiSymbolItem, rawQuery: string, normQuery: string): number {
+  const fields = [item.symbol, item.label, ...item.aliases, item.description];
+  const rawLower = rawQuery.trim().toLowerCase();
+  const normFields = fields.map(normalizeSearchQuery);
+  const fullHaystack = normFields.join(" ");
+  if (!fullHaystack.includes(normQuery)) return -1;
+
+  let score = 0;
+
+  // Exact matches on symbol, label, or alias
+  if (normFields[0] === normQuery || normFields[1] === normQuery) score += 200;
+  if (item.aliases.some((a) => normalizeSearchQuery(a) === normQuery)) score += 160;
+
+  // Word-start prefix match on label or aliases (e.g. "ul" matches "ulamek" before "pulsacja")
+  const primaryWords = [normFields[1], ...item.aliases.map(normalizeSearchQuery)]
+    .join(" ")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (normFields[1].startsWith(normQuery)) score += 120;
+  if (primaryWords.some((w) => w.startsWith(normQuery))) score += 90;
+
+  // Preserve exact Polish character bonus (e.g. searching "uł" boosts "ułamek" / "moduł")
+  if (rawLower !== normQuery) {
+    const rawHaystack = fields.join(" ").toLowerCase();
+    if (rawHaystack.includes(rawLower)) score += 80;
+    const rawWords = [item.label.toLowerCase(), ...item.aliases.map((a) => a.toLowerCase())]
+      .join(" ")
+      .split(/\s+/);
+    if (rawWords.some((w) => w.startsWith(rawLower))) score += 60;
+  }
+
+  // Word-start in description is still better than mid-word substring
+  const descWords = normFields[normFields.length - 1].split(/[^a-z0-9]+/).filter(Boolean);
+  if (descWords.some((w) => w.startsWith(normQuery))) score += 30;
+
+  return score > 0 ? score : 1;
+}
+
 export function searchTiSymbols(query: string, category?: SymbolCategoryId | "all"): TiSymbolItem[] {
   const norm = normalizeSearchQuery(query);
-  return TI_SYMBOLS.filter((item) => {
-    if (category && category !== "all" && item.category !== category) return false;
-    if (!norm) return true;
-    const haystack = [
-      item.symbol,
-      item.label,
-      item.description,
-      ...item.aliases,
-    ]
-      .map(normalizeSearchQuery)
-      .join(" ");
-    return haystack.includes(norm);
-  });
+  const filtered = TI_SYMBOLS.filter((item) => !category || category === "all" || item.category === category);
+  if (!norm) return filtered;
+
+  return filtered
+    .map((item, idx) => ({ item, idx, score: scoreSymbolMatch(item, query, norm) }))
+    .filter((entry) => entry.score >= 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .map((entry) => entry.item);
 }
 
 export interface EditorInsertOutcome {

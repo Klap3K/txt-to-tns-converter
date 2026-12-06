@@ -1,7 +1,6 @@
 import { convertFileToTns, convertTextToTns, type ConversionResult, type ConvertOptions } from "../core/converter";
 import {
   TI_SYMBOLS,
-  applySymbolToEditorText,
   searchTiSymbols,
   type SymbolCategoryId,
   type TiSymbolItem,
@@ -11,7 +10,9 @@ import {
   saveBatchTnsOutput,
   saveTnsOutput,
   shareTnsOutput,
+  syncNativeThemeBar,
 } from "../platform/bridge";
+import { VisualMathEditor, renderMathFormulaToContainer } from "./visual-editor";
 
 interface QueueEntry {
   id: string;
@@ -77,10 +78,6 @@ const state = {
   symbolPanelExpanded: true,
   recentSymbolIds: [] as string[],
   activeEditor: "manual" as "manual" | "editDrawer",
-  selectionCache: {
-    manual: { start: 0, end: 0 },
-    editDrawer: { start: 0, end: 0 },
-  },
 };
 
 const els = {
@@ -102,10 +99,15 @@ const els = {
   clearQueueBtn: byId<HTMLButtonElement>("clearQueueBtn"),
   saveAllBtn: byId<HTMLButtonElement>("saveAllBtn"),
   manualTitle: byId<HTMLInputElement>("manualTitle"),
+  manualModeToggleBtn: byId<HTMLButtonElement>("manualModeToggleBtn"),
+  manualVisualHost: byId<HTMLDivElement>("manualVisualHost"),
+  manualVisualToolbar: byId<HTMLDivElement>("manualVisualToolbar"),
   manualText: byId<HTMLTextAreaElement>("manualText"),
   insertSampleBtn: byId<HTMLButtonElement>("insertSampleBtn"),
   convertTextBtn: byId<HTMLButtonElement>("convertTextBtn"),
   toggleSymbolPanelBtn: byId<HTMLButtonElement>("toggleSymbolPanelBtn"),
+  textSymbolMount: byId<HTMLDivElement>("textSymbolMount"),
+  editSymbolMount: byId<HTMLDivElement>("editSymbolMount"),
   symbolPanel: byId<HTMLElement>("symbolPanel"),
   collapseSymbolPanelBtn: byId<HTMLButtonElement>("collapseSymbolPanelBtn"),
   symbolPanelBody: byId<HTMLDivElement>("symbolPanelBody"),
@@ -129,6 +131,9 @@ const els = {
   saveTnsBtn: byId<HTMLButtonElement>("saveTnsBtn"),
   warningsBox: byId<HTMLDivElement>("warningsBox"),
   editDrawer: byId<HTMLDivElement>("editDrawer"),
+  editModeToggleBtn: byId<HTMLButtonElement>("editModeToggleBtn"),
+  editVisualHost: byId<HTMLDivElement>("editVisualHost"),
+  editVisualToolbar: byId<HTMLDivElement>("editVisualToolbar"),
   editExtractedArea: byId<HTMLTextAreaElement>("editExtractedArea"),
   applyEditBtn: byId<HTMLButtonElement>("applyEditBtn"),
   cancelEditBtn: byId<HTMLButtonElement>("cancelEditBtn"),
@@ -271,20 +276,27 @@ function getSelectedEntry(): QueueEntry | undefined {
   return state.queue.find((q) => q.id === state.selectedId);
 }
 
-function getActiveTextarea(): { key: "manual" | "editDrawer"; el: HTMLTextAreaElement } {
-  const editVisible = !els.editDrawer.classList.contains("hidden");
-  if (state.activeEditor === "editDrawer" && editVisible) {
-    return { key: "editDrawer", el: els.editExtractedArea };
+function dockSymbolPanel(target: "manual" | "edit"): void {
+  const mount = target === "edit" ? els.editSymbolMount : els.textSymbolMount;
+  if (els.symbolPanel.parentElement !== mount) {
+    mount.append(els.symbolPanel);
   }
-  return { key: "manual", el: els.manualText };
 }
 
-function captureEditorSelection(key: "manual" | "editDrawer", el: HTMLTextAreaElement): void {
-  state.activeEditor = key;
-  state.selectionCache[key] = {
-    start: el.selectionStart ?? el.value.length,
-    end: el.selectionEnd ?? el.value.length,
-  };
+function closeEditDrawer(): void {
+  els.editDrawer.classList.add("hidden");
+  dockSymbolPanel("manual");
+  if (state.activeEditor === "editDrawer") {
+    state.activeEditor = "manual";
+  }
+}
+
+function getActiveVisualEditor(): VisualMathEditor {
+  const editVisible = !els.editDrawer.classList.contains("hidden");
+  if (state.activeEditor === "editDrawer" && editVisible) {
+    return editEditor;
+  }
+  return manualEditor;
 }
 
 function recordRecentSymbol(symbolId: string): void {
@@ -306,29 +318,14 @@ function insertSymbolIntoActiveEditor(item: TiSymbolItem): void {
     setMode("text");
   }
 
-  const { key, el } = getActiveTextarea();
-  const isFocused = document.activeElement === el;
-  const cached = state.selectionCache[key];
-  const selStart = isFocused ? (el.selectionStart ?? cached.start) : cached.start;
-  const selEnd = isFocused ? (el.selectionEnd ?? cached.end) : cached.end;
-
-  const outcome = applySymbolToEditorText(el.value, selStart, selEnd, item);
-  el.value = outcome.value;
-  state.selectionCache[key] = {
-    start: outcome.selectionStart,
-    end: outcome.selectionEnd,
-  };
-
+  const editor = getActiveVisualEditor();
+  editor.applySymbol(item);
   recordRecentSymbol(item.id);
 
-  if (key === "manual") {
+  if (editor === manualEditor) {
     persistDraft();
     scheduleLiveManualPreview();
   }
-
-  // Restore focus & caret immediately so user can continue typing seamlessly
-  el.focus();
-  el.setSelectionRange(outcome.selectionStart, outcome.selectionEnd);
 }
 
 function renderRecentSymbols(): void {
@@ -418,8 +415,7 @@ function renderQueue(): void {
     li.onclick = () => {
       state.selectedId = item.id;
       state.currentPageIdx = 0;
-      els.editDrawer.classList.add("hidden");
-      if (state.activeEditor === "editDrawer") state.activeEditor = "manual";
+      closeEditDrawer();
       renderQueue();
       renderPreview();
       if (window.innerWidth < 920 && item.status === "ready") {
@@ -454,8 +450,12 @@ function renderQueue(): void {
       quickSave.textContent = "Zapisz";
       quickSave.onclick = async (ev) => {
         ev.stopPropagation();
-        const res = await saveTnsOutput(item.result!.outputFileName, item.result!.tnsBytes);
-        showToast(res.message);
+        try {
+          const res = await saveTnsOutput(item.result!.outputFileName, item.result!.tnsBytes);
+          showToast(res.message);
+        } catch (err) {
+          showToast(`Błąd zapisu: ${err instanceof Error ? err.message : String(err)}`);
+        }
       };
       actions.append(quickSave);
     }
@@ -471,7 +471,7 @@ function renderQueue(): void {
       if (state.selectedId === item.id) {
         state.selectedId = state.queue[0]?.id ?? null;
         state.currentPageIdx = 0;
-        els.editDrawer.classList.add("hidden");
+        closeEditDrawer();
       }
       renderQueue();
       renderPreview();
@@ -544,10 +544,18 @@ function renderPreview(): void {
           sup.className = "calc-run-sup";
           sup.textContent = run.text;
           row.append(sup);
+        } else if (run.kind === "math") {
+          const span = document.createElement("span");
+          span.className = "calc-run-math";
+          if (run.rawFormula) {
+            renderMathFormulaToContainer(run.rawFormula, span);
+          } else {
+            span.textContent = run.text;
+          }
+          row.append(span);
         } else {
           const span = document.createElement("span");
           if (run.kind === "heading") span.className = "calc-run-heading";
-          else if (run.kind === "math") span.className = "calc-run-math";
           span.textContent = run.text;
           row.append(span);
         }
@@ -656,7 +664,7 @@ async function addFilesToQueue(files: Array<{ name: string; bytes: Uint8Array }>
   state.queue.push(...entries);
   state.selectedId = entries[0].id;
   state.currentPageIdx = 0;
-  els.editDrawer.classList.add("hidden");
+  closeEditDrawer();
   setMode("files");
   renderQueue();
 
@@ -679,9 +687,44 @@ async function reprocessAllWithCurrentOptions(): Promise<void> {
 function initTheme(): void {
   const saved = localStorage.getItem(STORAGE_KEYS.theme);
   const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
-  const theme = saved || (prefersDark ? "dark" : "light");
+  const theme = saved === "dark" || (!saved && prefersDark) ? "dark" : "light";
   document.documentElement.dataset.theme = theme;
   els.themeToggleBtn.textContent = theme === "dark" ? "Jasny" : "Ciemny";
+  void syncNativeThemeBar(theme);
+}
+
+const handleQuickSymbolRequest = (symbolId: string) => {
+  const sym = TI_SYMBOLS.find((s) => s.id === symbolId);
+  if (sym) insertSymbolIntoActiveEditor(sym);
+};
+
+const manualEditor = new VisualMathEditor({
+  host: els.manualVisualHost,
+  toolbarHost: els.manualVisualToolbar,
+  rawTextarea: els.manualText,
+  placeholder: "Wpisz tekst lub wstaw ułamek a/b",
+  onChange: () => {
+    state.activeEditor = "manual";
+    persistDraft();
+    scheduleLiveManualPreview();
+  },
+  onRequestSymbol: handleQuickSymbolRequest,
+});
+
+const editEditor = new VisualMathEditor({
+  host: els.editVisualHost,
+  toolbarHost: els.editVisualToolbar,
+  rawTextarea: els.editExtractedArea,
+  placeholder: "Edytuj treść dokumentu",
+  onChange: () => {
+    state.activeEditor = "editDrawer";
+  },
+  onRequestSymbol: handleQuickSymbolRequest,
+});
+
+function syncModeButtonLabel(editor: VisualMathEditor, btn: HTMLButtonElement): void {
+  const isRaw = editor.getMode() === "raw";
+  btn.textContent = isRaw ? "Kalkulator 2D" : "Kod LaTeX";
 }
 
 function bindEvents(): void {
@@ -689,11 +732,17 @@ function bindEvents(): void {
   els.runtimeBadge.textContent =
     runtime === "electron" ? "Desktop PC" : runtime === "android" ? "Android" : "Offline";
 
+  // Android document pickers grey out custom extensions (.tdp/.tns/.md) if accept lists unknown suffixes
+  if (runtime === "android") {
+    els.fileInput.removeAttribute("accept");
+  }
+
   els.themeToggleBtn.onclick = () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next;
     localStorage.setItem(STORAGE_KEYS.theme, next);
     els.themeToggleBtn.textContent = next === "dark" ? "Jasny" : "Ciemny";
+    void syncNativeThemeBar(next);
   };
 
   for (const tabBtn of els.mobileTabs) {
@@ -727,13 +776,18 @@ function bindEvents(): void {
   els.fileInput.onchange = async () => {
     const fileList = els.fileInput.files;
     if (!fileList || fileList.length === 0) return;
-    const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (const f of Array.from(fileList)) {
-      const buf = new Uint8Array(await f.arrayBuffer());
-      loaded.push({ name: f.name, bytes: buf });
+    try {
+      const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
+      for (const f of Array.from(fileList)) {
+        const buf = new Uint8Array(await f.arrayBuffer());
+        loaded.push({ name: f.name, bytes: buf });
+      }
+      els.fileInput.value = "";
+      await addFilesToQueue(loaded);
+    } catch (err) {
+      els.fileInput.value = "";
+      showToast(`Nie udało się wczytać pliku: ${err instanceof Error ? err.message : String(err)}`);
     }
-    els.fileInput.value = "";
-    await addFilesToQueue(loaded);
   };
 
   els.dropzone.ondragover = (ev) => {
@@ -746,11 +800,15 @@ function bindEvents(): void {
     els.dropzone.classList.remove("is-dragover");
     const fileList = ev.dataTransfer?.files;
     if (!fileList || fileList.length === 0) return;
-    const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (const f of Array.from(fileList)) {
-      loaded.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    try {
+      const loaded: Array<{ name: string; bytes: Uint8Array }> = [];
+      for (const f of Array.from(fileList)) {
+        loaded.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+      }
+      await addFilesToQueue(loaded);
+    } catch (err) {
+      showToast(`Błąd odczytu upuszczonego pliku: ${err instanceof Error ? err.message : String(err)}`);
     }
-    await addFilesToQueue(loaded);
   };
 
   if (runtime === "electron" && window.electronApi?.onOpenExternalFiles) {
@@ -764,50 +822,50 @@ function bindEvents(): void {
     state.selectedId = null;
     state.manualEntryId = null;
     state.currentPageIdx = 0;
-    els.editDrawer.classList.add("hidden");
+    closeEditDrawer();
     renderQueue();
     renderPreview();
   };
 
   els.saveAllBtn.onclick = async () => {
-    const items = state.queue
-      .filter((q) => q.status === "ready" && q.result)
-      .map((q) => ({ name: q.result!.outputFileName, bytes: q.result!.tnsBytes }));
-    const res = await saveBatchTnsOutput(items);
-    showToast(res.message);
+    try {
+      const items = state.queue
+        .filter((q) => q.status === "ready" && q.result)
+        .map((q) => ({ name: q.result!.outputFileName, bytes: q.result!.tnsBytes }));
+      const res = await saveBatchTnsOutput(items);
+      showToast(res.message);
+    } catch (err) {
+      showToast(`Błąd zapisu: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
-  // Caret & selection tracking on both textareas
-  for (const [key, area] of [
-    ["manual", els.manualText],
-    ["editDrawer", els.editExtractedArea],
-  ] as const) {
-    const syncCaret = () => captureEditorSelection(key, area);
-    area.addEventListener("focus", syncCaret);
-    area.addEventListener("keyup", syncCaret);
-    area.addEventListener("mouseup", syncCaret);
-    area.addEventListener("select", syncCaret);
-    area.addEventListener("input", syncCaret);
-  }
+  els.manualModeToggleBtn.onclick = () => {
+    manualEditor.setMode(manualEditor.getMode() === "visual" ? "raw" : "visual");
+    syncModeButtonLabel(manualEditor, els.manualModeToggleBtn);
+    manualEditor.focus();
+  };
+
+  els.editModeToggleBtn.onclick = () => {
+    editEditor.setMode(editEditor.getMode() === "visual" ? "raw" : "visual");
+    syncModeButtonLabel(editEditor, els.editModeToggleBtn);
+    editEditor.focus();
+  };
 
   els.manualTitle.addEventListener("input", () => {
-    persistDraft();
-    scheduleLiveManualPreview();
-  });
-  els.manualText.addEventListener("input", () => {
     persistDraft();
     scheduleLiveManualPreview();
   });
 
   els.insertSampleBtn.onclick = () => {
     els.manualTitle.value = "kinematyka_wzory";
-    els.manualText.value = SAMPLE_POLISH_NOTE;
+    manualEditor.setValue(SAMPLE_POLISH_NOTE);
+    syncModeButtonLabel(manualEditor, els.manualModeToggleBtn);
     persistDraft();
-    captureEditorSelection("manual", els.manualText);
     void upsertManualEntry(false);
   };
 
   els.convertTextBtn.onclick = async () => {
+    els.manualText.value = manualEditor.getValue();
     state.currentPageIdx = 0;
     await upsertManualEntry(true);
     showToast("Gotowe — sprawdź podgląd i zapisz plik .tns");
@@ -856,44 +914,51 @@ function bindEvents(): void {
   els.saveTnsBtn.onclick = async () => {
     const entry = getSelectedEntry();
     if (!entry?.result) return;
-    const res = await saveTnsOutput(entry.result.outputFileName, entry.result.tnsBytes);
-    showToast(res.message);
+    try {
+      const res = await saveTnsOutput(entry.result.outputFileName, entry.result.tnsBytes);
+      showToast(res.message);
+    } catch (err) {
+      showToast(`Błąd zapisu: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   els.shareTnsBtn.onclick = async () => {
     const entry = getSelectedEntry();
     if (!entry?.result) return;
-    const res = await shareTnsOutput(entry.result.outputFileName, entry.result.tnsBytes);
-    showToast(res.message);
+    try {
+      const res = await shareTnsOutput(entry.result.outputFileName, entry.result.tnsBytes);
+      showToast(res.message);
+    } catch (err) {
+      showToast(`Błąd udostępniania: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   els.editExtractedBtn.onclick = () => {
     const entry = getSelectedEntry();
     if (!entry?.result) return;
-    els.editExtractedArea.value = entry.result.extractedText;
+    editEditor.setValue(entry.result.extractedText);
+    syncModeButtonLabel(editEditor, els.editModeToggleBtn);
     els.editDrawer.classList.remove("hidden");
+    dockSymbolPanel("edit");
     state.activeEditor = "editDrawer";
-    state.selectionCache.editDrawer = {
-      start: els.editExtractedArea.value.length,
-      end: els.editExtractedArea.value.length,
-    };
-    els.editExtractedArea.focus();
+    editEditor.focus();
   };
 
   els.cancelEditBtn.onclick = () => {
-    els.editDrawer.classList.add("hidden");
+    closeEditDrawer();
     state.activeEditor = "manual";
   };
 
   els.applyEditBtn.onclick = async () => {
     const entry = getSelectedEntry();
     if (!entry) return;
-    entry.customText = els.editExtractedArea.value;
+    entry.customText = editEditor.getValue();
     if (entry.isManualDraft) {
-      els.manualText.value = entry.customText;
+      manualEditor.setValue(entry.customText);
+      syncModeButtonLabel(manualEditor, els.manualModeToggleBtn);
       persistDraft();
     }
-    els.editDrawer.classList.add("hidden");
+    closeEditDrawer();
     state.activeEditor = "manual";
     await processQueueEntry(entry);
     showToast("Zaktualizowano plik .tns");
@@ -916,6 +981,8 @@ function bindEvents(): void {
 
 initTheme();
 loadSavedState();
+manualEditor.setValue(els.manualText.value);
+syncModeButtonLabel(manualEditor, els.manualModeToggleBtn);
 setSymbolPanelExpanded(state.symbolPanelExpanded);
 bindEvents();
 renderRecentSymbols();

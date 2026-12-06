@@ -1,6 +1,12 @@
 import { wrapLine, DEFAULT_WRAP_WIDTH } from "./chunker";
 import { cpLength, normalizeTiUnicode, sanitizeForXml } from "./encoding";
 import {
+  findBalancedLatexTokens,
+  readBracedGroup,
+  readBracketGroup,
+  readParenGroup,
+} from "./math-ast";
+import {
   ASCII_TO_SUBSCRIPT,
   ASCII_TO_SUPERSCRIPT,
   SUBSCRIPT_CHAR_MAP,
@@ -20,6 +26,7 @@ export interface NotepadRenderOptions {
 export interface PreviewRun {
   kind: "text" | "heading" | "math" | "sub" | "sup";
   text: string;
+  rawFormula?: string;
 }
 
 export interface PreviewPage {
@@ -127,51 +134,6 @@ function mathLeaf(text: string, fontSize: number): string {
 
 function mathSlot(innerXml: string): string {
   return `<node name="0el">${innerXml}</node>`;
-}
-
-function readBracedGroup(src: string, start: number): { content: string; end: number } | null {
-  if (src[start] !== "{") return null;
-  let depth = 0;
-  for (let i = start; i < src.length; i++) {
-    if (src[i] === "{") depth++;
-    else if (src[i] === "}") {
-      depth--;
-      if (depth === 0) {
-        return { content: src.slice(start + 1, i), end: i + 1 };
-      }
-    }
-  }
-  return null;
-}
-
-function readBracketGroup(src: string, start: number): { content: string; end: number } | null {
-  if (src[start] !== "[") return null;
-  let depth = 0;
-  for (let i = start; i < src.length; i++) {
-    if (src[i] === "[") depth++;
-    else if (src[i] === "]") {
-      depth--;
-      if (depth === 0) {
-        return { content: src.slice(start + 1, i), end: i + 1 };
-      }
-    }
-  }
-  return null;
-}
-
-function readParenGroup(src: string, start: number): { content: string; end: number } | null {
-  if (src[start] !== "(") return null;
-  let depth = 0;
-  for (let i = start; i < src.length; i++) {
-    if (src[i] === "(") depth++;
-    else if (src[i] === ")") {
-      depth--;
-      if (depth === 0) {
-        return { content: src.slice(start + 1, i), end: i + 1 };
-      }
-    }
-  }
-  return null;
 }
 
 function replaceLatexSymbols(input: string): string {
@@ -553,6 +515,15 @@ function makeKeywordLeaf(text: string): string {
   return `<leaf name="1keyword" tc0="129">${escapeXml(normalizeTiUnicode(text))}</leaf>`;
 }
 
+function makeMathPreviewRun(expr: string): PreviewRun {
+  const upgraded = replaceLatexSymbols(upgradeSimpleFractionsInEquation(expr.trim()));
+  return {
+    kind: "math",
+    text: normalizeMathPreviewText(expr),
+    rawFormula: upgraded,
+  };
+}
+
 function makeMathBoxNode(expr: string, fontSize: number): string {
   const upgraded = upgradeSimpleFractionsInEquation(expr);
   const inner = convertExprToTiNodes(upgraded, fontSize);
@@ -585,7 +556,7 @@ function parseLineWithInlineMath(
       }
       const formula = (m[1] || m[2]).trim();
       runsXml += makeMathBoxNode(formula, fontSize);
-      previewRuns.push({ kind: "math", text: normalizeMathPreviewText(formula) });
+      previewRuns.push(makeMathPreviewRun(formula));
       last = m.index + m[0].length;
     }
     if (last < line.length) {
@@ -597,36 +568,31 @@ function parseLineWithInlineMath(
     return { runsXml, previewRuns };
   }
 
-  // Case 2: inline LaTeX root or fraction inside prose (e.g. "Oblicz \sqrt[3]{27} lub \frac{1}{2}")
-  if (/\\(?:frac\{[^{}]+\}\{[^{}]+\}|sqrt(?:\[\d+\])?\{[^{}]+\})/.test(line) && !looksLikeMathSegment(line)) {
-    const numbered = /^(\s*\d+\.\s+)(.+)$/.exec(line);
-    if (numbered && looksLikeMathSegment(numbered[2])) {
-      const prefixRes = makePlainLineRuns(numbered[1], fontSize);
-      const formula = numbered[2].trim();
+  // Case 2: inline balanced LaTeX \frac / \sqrt tokens inside prose (supports nested braces like \frac{a^{2}}{b})
+  const latexTokens = findBalancedLatexTokens(line);
+  if (latexTokens.length > 0 && !looksLikeMathSegment(line)) {
+    const labeledOrNum = /^(\s*(?:\d+\.|[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźż0-9 ._()-]{1,32}:)\s+)(.+)$/.exec(line);
+    if (labeledOrNum && looksLikeMathSegment(labeledOrNum[2])) {
+      const prefixRes = makePlainLineRuns(labeledOrNum[1], fontSize);
+      const formula = labeledOrNum[2].trim();
       return {
         runsXml: prefixRes.runsXml + makeMathBoxNode(formula, fontSize),
-        previewRuns: [
-          ...prefixRes.previewRuns,
-          { kind: "math", text: normalizeMathPreviewText(formula) },
-        ],
+        previewRuns: [...prefixRes.previewRuns, makeMathPreviewRun(formula)],
       };
     }
 
-    // Extract individual \frac{...}{...} and \sqrt[...]{...} tokens as math boxes inline
     let runsXml = "";
     const previewRuns: PreviewRun[] = [];
-    const tokenRe = /\\frac\{[^{}]+\}\{[^{}]+\}|\\sqrt(?:\[\d+\])?\{[^{}]+\}/g;
     let last = 0;
-    let tm: RegExpExecArray | null;
-    while ((tm = tokenRe.exec(line)) !== null) {
-      if (tm.index > last) {
-        const plainPart = makePlainLineRuns(line.slice(last, tm.index), fontSize);
+    for (const tok of latexTokens) {
+      if (tok.start > last) {
+        const plainPart = makePlainLineRuns(line.slice(last, tok.start), fontSize);
         runsXml += plainPart.runsXml;
         previewRuns.push(...plainPart.previewRuns);
       }
-      runsXml += makeMathBoxNode(tm[0], fontSize);
-      previewRuns.push({ kind: "math", text: normalizeMathPreviewText(tm[0]) });
-      last = tm.index + tm[0].length;
+      runsXml += makeMathBoxNode(tok.raw, fontSize);
+      previewRuns.push(makeMathPreviewRun(tok.raw));
+      last = tok.end;
     }
     if (last < line.length) {
       const tailPart = makePlainLineRuns(line.slice(last), fontSize);
@@ -643,10 +609,7 @@ function parseLineWithInlineMath(
     const formula = labeledOrNumbered[2].trim();
     return {
       runsXml: prefixRes.runsXml + makeMathBoxNode(formula, fontSize),
-      previewRuns: [
-        ...prefixRes.previewRuns,
-        { kind: "math", text: normalizeMathPreviewText(formula) },
-      ],
+      previewRuns: [...prefixRes.previewRuns, makeMathPreviewRun(formula)],
     };
   }
 
@@ -654,7 +617,7 @@ function parseLineWithInlineMath(
     const formula = line.trim();
     return {
       runsXml: makeMathBoxNode(formula, fontSize),
-      previewRuns: [{ kind: "math", text: normalizeMathPreviewText(formula) }],
+      previewRuns: [makeMathPreviewRun(formula)],
     };
   }
 
