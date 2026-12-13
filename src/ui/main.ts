@@ -7,13 +7,14 @@ import {
 } from "../core/symbols";
 import {
   detectRuntime,
+  openExternalUrl,
   saveBatchTnsOutput,
   saveTnsOutput,
   shareTnsOutput,
   syncNativeThemeBar,
 } from "../platform/bridge";
 import { VisualMathEditor, renderMathFormulaToContainer } from "./visual-editor";
-import { currentVersion, fetchLatestUpdate } from "./update-check";
+import { currentVersion, fetchLatestUpdate, resolveUpdateDownloadUrl } from "./update-check";
 
 interface QueueEntry {
   id: string;
@@ -993,10 +994,12 @@ function initUpdateCheck(): void {
       if (!update) return;
       text.textContent = `Dostępna nowa wersja ${update.version}`;
       installBtn.onclick = () => {
-        const url =
-          detectRuntime() === "android" ? (update.apkUrl ?? update.releaseUrl) : update.releaseUrl;
-        const win = window.open(url, "_blank");
-        if (!win) window.location.href = url;
+        const url = resolveUpdateDownloadUrl(
+          update,
+          detectRuntime(),
+          window.electronApi?.platform
+        );
+        void openExternalUrl(url);
       };
       dismissBtn.onclick = () => banner.classList.add("hidden");
       banner.classList.remove("hidden");

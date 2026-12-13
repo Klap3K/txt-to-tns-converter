@@ -1,6 +1,6 @@
 {
   "name": "txt-to-tns-converter-desktop",
-  "version": "1.2.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Desktop PC application for converting PDF, DOCX, TXT, TDP and other documents into TI-Nspire (.tns) files.",
   "main": "main.cjs",

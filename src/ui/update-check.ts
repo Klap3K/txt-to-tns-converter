@@ -1,3 +1,5 @@
+import type { RuntimeTarget } from "../platform/bridge";
+
 const RELEASES_API = "https://api.github.com/repos/Klap3K/txt-to-tns-converter/releases/latest";
 
 export const RELEASES_PAGE = "https://github.com/Klap3K/txt-to-tns-converter/releases/latest";
@@ -5,6 +7,7 @@ export const RELEASES_PAGE = "https://github.com/Klap3K/txt-to-tns-converter/rel
 export interface UpdateInfo {
   version: string;
   apkUrl: string | null;
+  winSetupUrl: string | null;
   releaseUrl: string;
 }
 
@@ -41,9 +44,27 @@ export async function fetchLatestUpdate(): Promise<UpdateInfo | null> {
   };
   if (!rel.tag_name || !isNewerVersion(rel.tag_name, current)) return null;
   const apk = rel.assets?.find((asset) => asset.name?.endsWith(".apk"));
+  const winSetup = rel.assets?.find((asset) =>
+    asset.name?.toLowerCase().endsWith("-windows-setup.exe")
+  );
   return {
     version: rel.tag_name.replace(/^v/i, ""),
     apkUrl: apk?.browser_download_url ?? null,
+    winSetupUrl: winSetup?.browser_download_url ?? null,
     releaseUrl: RELEASES_PAGE,
   };
+}
+
+export function resolveUpdateDownloadUrl(
+  update: UpdateInfo,
+  runtime: RuntimeTarget,
+  electronPlatform?: string
+): string {
+  if (runtime === "android") {
+    return update.apkUrl ?? update.releaseUrl;
+  }
+  if (runtime === "electron" && electronPlatform === "win32") {
+    return update.winSetupUrl ?? update.releaseUrl;
+  }
+  return update.releaseUrl;
 }

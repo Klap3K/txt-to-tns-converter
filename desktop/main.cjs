@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -24,6 +24,15 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow = null;
 const pendingOpenPaths = [];
+
+function isAllowedExternalUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 function collectCliFilePaths(argv) {
   const result = [];
@@ -124,10 +133,21 @@ function createWindow() {
   ]);
   Menu.setApplicationMenu(menu);
 
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
   mainWindow.loadURL("app://renderer/index.html");
   mainWindow.webContents.on("did-finish-load", () => {
     flushPendingFiles();
   });
+}
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("io.github.klap3k.txttotns");
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -213,6 +233,12 @@ if (!gotLock) {
         savedCount++;
       }
       return { savedCount, folder: dir };
+    });
+
+    ipcMain.handle("app:openExternal", async (_event, url) => {
+      if (!isAllowedExternalUrl(url)) return false;
+      await shell.openExternal(url);
+      return true;
     });
 
     createWindow();

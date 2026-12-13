@@ -9,6 +9,7 @@ export interface ElectronBridgeApi {
   saveBatchTns: (
     files: Array<{ name: string; bytes: Uint8Array }>
   ) => Promise<{ savedCount: number; folder?: string }>;
+  openExternal?: (url: string) => Promise<boolean>;
   onOpenExternalFiles?: (cb: (files: Array<{ name: string; bytes: Uint8Array }>) => void) => void;
 }
 
@@ -269,4 +270,19 @@ export async function saveBatchTnsOutput(
     ok: saved > 0,
     message: `Zapisano ${saved}/${items.length} plików .tns`,
   };
+}
+
+/**
+ * Opens an HTTPS URL in the system browser (using Electron IPC when available,
+ * so the desktop app window never navigates away or opens an Electron popup).
+ */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (detectRuntime() === "electron" && window.electronApi?.openExternal) {
+    await window.electronApi.openExternal(url);
+    return;
+  }
+  const win = window.open(url, "_blank");
+  if (!win) {
+    window.location.href = url;
+  }
 }
